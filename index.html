@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Local Dictation</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0d0d0d; }
+  body { color: #b4b4b4; font: 300 18px/1.8 ui-monospace, "SF Mono", Menlo, monospace;
+         -webkit-font-smoothing: antialiased; overflow: hidden; }
+  #scroller { position: fixed; inset: 0; overflow-y: auto; scrollbar-width: thin;
+              scrollbar-color: #2a2a2a #0d0d0d; }
+  #editor { max-width: 780px; margin: 0 auto; padding: 14vh 40px 60vh; min-height: 100%;
+            box-sizing: border-box; outline: none; white-space: pre-wrap; word-wrap: break-word;
+            caret-color: #e0e0e0; }
+  #editor:empty::before { content: "Click here and start typing, or press ⌘L and talk."; opacity: .35; }
+  body.nodoc #editor:empty::before { content: "No document is open. Choose one under Documents, or press ⌘L and say “open document” and a name."; }
+  .interim { opacity: .4; }
+  ::selection { background: #3a3a3a; color: #eee; }
+
+  #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 14px; align-items: center;
+         justify-content: center; padding: 12px; font: 13px -apple-system, sans-serif; color: #888;
+         background: linear-gradient(transparent, #0d0d0d 40%); opacity: 0; transition: opacity .4s; }
+  #bar.show { opacity: 1; }
+  #bar button, #bar select { font: inherit; color: #aaa; background: #0d0d0d; border: 1px solid #333;
+         border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  #bar select { max-width: 220px; }
+  #level { width: 70px; height: 4px; border-radius: 2px; background: #222; overflow: hidden; }
+  #level div { height: 100%; width: 0; background: #999; transition: width .08s; }
+  #rec { position: fixed; top: 18px; right: 22px; width: 10px; height: 10px; border-radius: 50%;
+         background: #e33; display: none; box-shadow: 0 0 8px #e33; }
+  #rec.on { display: block; }
+  #lockmsg { position: fixed; top: 0; left: 0; right: 0; display: none; padding: 14px 24px;
+             font: 14px/1.5 -apple-system, sans-serif; color: #ddd; background: #3a1d1d;
+             border-bottom: 1px solid #6a2c2c; text-align: center; z-index: 10; }
+  #lockmsg button { font: inherit; margin-left: 12px; color: #eee; background: #5a2a2a;
+                    border: 1px solid #8a3c3c; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  body.locked #lockmsg { display: block; }
+  #docname { position: fixed; top: 16px; left: 22px; font: 13px -apple-system, sans-serif;
+             color: #666; letter-spacing: .02em; }
+  #docs { position: fixed; inset: 0; display: none; align-items: flex-start; justify-content: center;
+          padding-top: 12vh; background: rgba(0,0,0,.6); z-index: 20;
+          font: 14px/1.4 -apple-system, sans-serif; color: #bbb; }
+  #docs.show { display: flex; }
+  #docs .panel { width: 440px; max-height: 70vh; display: flex; flex-direction: column; gap: 10px;
+                 background: #161616; border: 1px solid #2e2e2e; border-radius: 10px; padding: 16px; }
+  #docs .row { display: flex; gap: 8px; }
+  #docs input { flex: 1; font: inherit; color: #ddd; background: #0d0d0d; border: 1px solid #333;
+                border-radius: 6px; padding: 5px 8px; outline: none; }
+  #docs button { font: inherit; color: #aaa; background: #0d0d0d; border: 1px solid #333;
+                 border-radius: 6px; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
+  #doclist { overflow-y: auto; display: flex; flex-direction: column; }
+  #doclist div { display: flex; justify-content: space-between; padding: 7px 8px; border-radius: 6px;
+                 cursor: pointer; }
+  #doclist div:hover { background: #222; }
+  #doclist div.current { color: #fff; }
+  #doclist span.when { color: #666; font-size: 12px; }
+  #docs .foot { color: #666; font-size: 12px; word-break: break-all; }
+  #dochint { display: none; color: #999; font-size: 13px; }
+  #docs.picking #dochint { display: block; }
+  #dochint .heard { color: #ddd; }
+  #backup { border-top: 1px solid #262626; padding-top: 10px; font-size: 12px; color: #888;
+            display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+  #backup .where { color: #aaa; word-break: break-all; flex-basis: 100%; }
+  #backup .err { color: #d77; flex-basis: 100%; }
+  #backup button { font-size: 12px; padding: 2px 8px; }
+  body.locked #editor { opacity: .45; }
+</style>
+</head>
+<body>
+<div id="scroller"><div id="editor" contenteditable="plaintext-only" spellcheck="false"></div></div>
+<div id="rec" title="Listening"></div>
+<div id="docname"></div>
+<div id="docs"><div class="panel">
+  <div class="row"><input id="docinput" placeholder="Document name" spellcheck="false">
+    <button id="newdoc">New</button><button id="renamedoc">Rename this one</button><button id="closedoc">Close this one</button></div>
+  <div id="dochint">Say a name, or click one. Say “cancel” to go back. <span class="heard"></span></div>
+  <div id="doclist"></div>
+  <div class="foot">Each document is a plain text file in <span id="folder"></span></div>
+  <div id="backup"></div>
+</div></div>
+<div id="lockmsg"><span id="locktext"></span><button id="takeover">Use this window instead</button></div>
+<div id="bar">
+  <button id="toggle">Talk (⌘L)</button>
+  <button id="docsbtn">Documents</button>
+  <button id="copyall">Copy all</button>
+  <button id="full">Full screen</button>
+  <select id="mic" title="Microphone"></select>
+  <div id="level"><div></div></div>
+  <span id="status">loading…</span>
+</div>
+
+<script>
+const SR = 16000;
+const editor = document.getElementById("editor");
+const scroller = document.getElementById("scroller");
+const bar = document.getElementById("bar");
+const recDot = document.getElementById("rec");
+const toggleBtn = document.getElementById("toggle");
+const statusEl = document.getElementById("status");
+const levelEl = document.querySelector("#level div");
+const micSel = document.getElementById("mic");
+
+let ctx, stream, recording = false, pending = [], pendingLen = 0, loopRunning = false;
+let interim = null, insertedLen = 0, lastNode = null;
+
+/* ---------- quiet controls: show on mouse move, fade after a moment ---------- */
+let barTimer;
+function showBar(ms = 2500) {
+  bar.classList.add("show"); clearTimeout(barTimer);
+  barTimer = setTimeout(() => bar.classList.remove("show"), ms);
+}
+document.addEventListener("mousemove", () => showBar());
+function status(t, ms) { statusEl.textContent = t; if (ms) showBar(ms); }
+
+/* ---------- document text, saving and loading ----------
+   Every save carries the version this window loaded. The server refuses a save from a
+   window that is out of date and keeps that window's text in a separate file, so newer
+   text is never overwritten. Only one window is live at a time: a newly opened window
+   tells older ones to save and lock first. */
+function docText() {
+  const t = interim ? interim.textContent : "";
+  if (interim) interim.textContent = "";
+  const s = editor.innerText;
+  if (interim) interim.textContent = t;
+  return s.replace(/\n$/, "");
+}
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const words = (t) => t.split(/\s+/).filter(Boolean).length.toLocaleString();
+let saveTimer, savedText = null, version = null, live = false, locked = false, docName = null;
+let saveChain = Promise.resolve();
+editor.contentEditable = "false";  // until the draft has loaded
+
+function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 800); }
+function save() { saveChain = saveChain.then(doSave, doSave); return saveChain; }  // one at a time
+async function doSave() {
+  if (!live || locked || !docName) return;
+  const text = docText(), name = docName;
+  if (text === savedText) return;
+  try {
+    const r = await fetch("/save", { method: "POST", body: JSON.stringify({ name, text, base: version }) });
+    const j = await r.json();
+    if (r.status === 409) { lock("conflict", j.kept); return; }
+    version = j.version; savedText = text;
+    status("saved · " + words(text) + " words");
+  } catch (e) { status("NOT SAVED — server not reachable", 8000); }
+}
+editor.addEventListener("input", scheduleSave);
+window.addEventListener("beforeunload", () => {
+  if (live && !locked && docText() !== savedText)
+    navigator.sendBeacon("/save", JSON.stringify({ name: docName, text: docText(), base: version }));
+});
+
+async function lock(kind, kept) {
+  if (locked) return;
+  locked = true; live = false;
+  editor.contentEditable = "false"; document.body.classList.add("locked");
+  document.getElementById("locktext").textContent = kind === "open"
+    ? "Local Dictation is open in another window, so this one is locked and can't change anything. Everything typed here was saved first."
+    : "This document was changed somewhere else after this window opened it, so this window is locked and didn't overwrite it. What this window had is kept in " + kept;
+  if (recording) { try { await stop(); } catch (e) {} }
+}
+document.getElementById("takeover").onclick = () => location.reload();
+
+const chan = new BroadcastChannel("local-dictation");
+const myId = Math.random().toString(36).slice(2);
+chan.addEventListener("message", async (e) => {
+  const m = e.data;
+  if (m.type !== "claim" || m.from === myId || !live) return;
+  chan.postMessage({ type: "busy", to: m.from, from: myId });
+  try {
+    if (recording) await stop();
+    clearTimeout(saveTimer); await save();
+  } finally {
+    await lock("open");
+    chan.postMessage({ type: "released", to: m.from, from: myId });
+  }
+});
+async function claim() {
+  // ask any open window to save and step aside, and wait until it has
+  const waiting = new Set();
+  const onMsg = (e) => {
+    const m = e.data; if (m.to !== myId) return;
+    if (m.type === "busy") waiting.add(m.from);
+    if (m.type === "released") waiting.delete(m.from);
+  };
+  chan.addEventListener("message", onMsg);
+  chan.postMessage({ type: "claim", from: myId });
+  await sleep(300);
+  const t0 = Date.now();
+  while (waiting.size && Date.now() - t0 < 10000) await sleep(50);
+  chan.removeEventListener("message", onMsg);
+}
+
+(async () => {
+  await claim();
+  const r = await (await fetch("/load", { method: "POST", body: "{}" })).json();
+  live = true; show(r);
+  status(r.name ? r.name + " · " + r.path : "no document open", 4000);
+})();
+
+/* ---------- documents: one window, switch between named text files ---------- */
+const nameEl = document.getElementById("docname");
+function show(info) {
+  editor.textContent = info.text; savedText = info.text; version = info.version;
+  docName = info.name; nameEl.textContent = info.name || "";
+  document.title = info.name ? info.name + " · Local Dictation" : "Local Dictation";
+  document.body.classList.toggle("nodoc", !info.name);
+  if (!locked) editor.contentEditable = info.name ? "plaintext-only" : "false";
+  if (info.name) { placeCaretAtEnd(); scroller.scrollTop = scroller.scrollHeight; }
+}
+async function closeDoc() {
+  if (!docName) return;
+  if (!await leaveCurrent()) return;
+  const was = docName;
+  await post("/close", {});
+  show({ name: null, text: "", version: null });
+  status("closed " + was + " · it's saved", 4000); backupSoon();
+}
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", body: JSON.stringify(body) });
+  return { ok: r.ok, j: await r.json() };
+}
+async function leaveCurrent() {          // save what's here before showing something else
+  clearTimeout(saveTimer); await save();
+  return !locked;
+}
+async function openDoc(name) {
+  if (!await leaveCurrent()) return false;
+  const { ok, j } = await post("/load", { name });
+  if (!ok) { status(j.error, 5000); return false; }
+  show(j); status("opened " + j.name, 3000); backupSoon(); return true;
+}
+async function newDoc(name) {
+  if (!await leaveCurrent()) return;
+  const { ok, j } = await post("/new", { name });
+  if (!ok) { status(j.error, 5000); return; }
+  show(j); status(j.existed ? j.name + " already exists, so it's open now" : "new document: " + j.name, 4000);
+}
+function renameDoc(to) {
+  // runs in line with saves, so no save can go out under the old name mid-rename
+  clearTimeout(saveTimer);
+  saveChain = saveChain.then(doSave, doSave).then(async () => {
+    if (locked) return;
+    const { ok, j } = await post("/rename", { name: docName, to });
+    if (!ok) { status(j.error, 5000); return; }
+    docName = j.name; version = j.version; nameEl.textContent = j.name;
+    document.title = j.name + " · Local Dictation";
+    status("renamed to " + j.name, 3000);
+  });
+  return saveChain;
+}
+
+// Switching stops the mic first, then picks up listening again in the new document.
+let actionQueue = Promise.resolve();
+function docAction(fn) {
+  actionQueue = actionQueue.then(async () => {
+    while (busy) await sleep(40);
+    busy = true;
+    const wasRecording = recording;
+    try {
+      if (recording) await stop();
+      await fn();
+      if (wasRecording && live) await start();
+    } catch (e) { status("couldn't switch: " + e.message, 6000); }
+    busy = false;
+  });
+  return actionQueue;
+}
+function runVoiceCommand(c) {
+  if (c.action === "list") { startPicking(); return; }
+  docAction(() => c.action === "new" ? newDoc(c.name) : c.action === "open" ? openDoc(c.name) : closeDoc());
+}
+
+const docsEl = document.getElementById("docs");
+const docInput = document.getElementById("docinput");
+function ago(t) {
+  const m = Math.round((Date.now() / 1000 - t) / 60);
+  if (m < 1) return "just now";
+  if (m < 60) return m + " min ago";
+  if (m < 1440) return Math.round(m / 60) + " hr ago";
+  return new Date(t * 1000).toLocaleDateString();
+}
+/* ---------- backups to a folder this Mac picks (usually Google Drive) ---------- */
+const backupEl = document.getElementById("backup");
+function backupButton(label, path) {
+  const b = document.createElement("button"); b.textContent = label;
+  b.onclick = async () => {
+    b.disabled = true;
+    if (path === "/backup/choose") status("choose a folder in the window that just opened", 6000);
+    renderBackup((await post(path, {})).j);
+  };
+  return b;
+}
+function renderBackup(st) {
+  backupEl.innerHTML = "";
+  const head = document.createElement("span");
+  if (!st.folder) {
+    head.textContent = "Backups are off. Documents are only on this Mac.";
+    backupEl.append(head, backupButton("Choose backup folder…", "/backup/choose"));
+    return;
+  }
+  head.textContent = "Backing up to:";
+  const where = document.createElement("span"); where.className = "where"; where.textContent = st.folder;
+  const last = document.createElement("span");
+  last.textContent = st.last ? "last backup " + ago(st.last) : "not backed up yet";
+  backupEl.append(head, where);
+  if (st.error) { const e = document.createElement("span"); e.className = "err"; e.textContent = st.error; backupEl.append(e); }
+  backupEl.append(last, backupButton("Back up now", "/backup/now"),
+                  backupButton("Change folder…", "/backup/choose"), backupButton("Turn off", "/backup/off"));
+}
+function backupSoon() { post("/backup/now", {}).catch(() => {}); }   // after switching or closing
+
+async function showDocs() {
+  post("/backup/status", {}).then(({ j }) => renderBackup(j));
+  const { j } = await post("/docs", {});
+  document.getElementById("folder").textContent = j.folder;
+  const list = document.getElementById("doclist"); list.innerHTML = "";
+  for (const d of j.docs) {
+    const row = document.createElement("div");
+    if (d.name === docName) row.className = "current";
+    const n = document.createElement("span"); n.textContent = d.name;
+    const w = document.createElement("span"); w.className = "when"; w.textContent = ago(d.modified);
+    row.append(n, w);
+    row.onclick = () => { hideDocs(); if (d.name !== docName) docAction(() => openDoc(d.name)); };
+    list.append(row);
+  }
+  docInput.value = ""; docsEl.classList.add("show"); if (!picking) docInput.focus();
+}
+function hideDocs() {
+  docsEl.classList.remove("show", "picking");
+  const wasPicking = picking; picking = false;
+  editor.focus();
+  // back to dictating where you were, if the list was opened by voice
+  if (wasPicking && recording && docName && !interim) {
+    const keep = insertedLen; beginInsert(); insertedLen = keep;   // don't retype earlier phrases
+  }
+}
+
+/* "Open document" on its own: show the list and listen for a name */
+let picking = false;
+const heardEl = document.querySelector("#dochint .heard");
+async function startPicking() {
+  if (interim) endInsert();          // stop typing into the document while choosing
+  picking = true; heardEl.textContent = "";
+  await showDocs();
+  docsEl.classList.add("picking");
+}
+function pickHeard(text) {
+  const said = text.trim().replace(/^[\s.,!?]+|[\s.,!?]+$/g, "");
+  if (!said) return;
+  if (/^(cancel|never ?mind|go back|close( the)? list)$/i.test(said)) { hideDocs(); status("back to " + (docName || "no document"), 2500); return; }
+  const name = said.replace(/^(open )?(the )?(document )?(called |named )?/i, "");
+  docsEl.classList.remove("show", "picking"); picking = false;
+  let opened = false;
+  docAction(async () => { opened = await openDoc(name); }).then(async () => {
+    if (!opened) {                   // nothing by that name: keep the list up and listen again
+      await startPicking();
+      heardEl.textContent = "No document called “" + name + "”.";
+    }
+  });
+}
+docsEl.onclick = (e) => { if (e.target === docsEl) hideDocs(); };
+document.getElementById("docsbtn").onmousedown = (e) => e.preventDefault();
+document.getElementById("docsbtn").onclick = () => { if (live) showDocs(); };
+document.getElementById("newdoc").onclick = () => {
+  const n = docInput.value.trim(); if (!n) { docInput.focus(); return; }
+  hideDocs(); docAction(() => newDoc(n));
+};
+document.getElementById("closedoc").onclick = () => { hideDocs(); docAction(closeDoc); };
+document.getElementById("renamedoc").onclick = () => {
+  if (!docName) { status("no document is open to rename", 4000); return; }
+  const n = docInput.value.trim(); if (!n) { docInput.focus(); return; }
+  hideDocs(); renameDoc(n);
+};
+docInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); document.getElementById("newdoc").click(); }
+});
+
+function placeCaretAtEnd() {
+  editor.focus();
+  const r = document.createRange(); r.selectNodeContents(editor); r.collapse(false);
+  const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+}
+
+/* ---------- dictated text goes in at the cursor ---------- */
+function textBefore(node) {
+  const r = document.createRange(); r.setStart(editor, 0); r.setEndBefore(node);
+  return r.toString();
+}
+function beginInsert() {
+  const sel = getSelection();
+  let range;
+  if (sel.rangeCount && editor.contains(sel.getRangeAt(0).startContainer)) {
+    range = sel.getRangeAt(0); range.deleteContents();
+  } else { placeCaretAtEnd(); range = sel.getRangeAt(0); }
+  interim = document.createElement("span");
+  interim.className = "interim"; interim.contentEditable = "false";
+  range.insertNode(interim);
+  // insertNode stretches the selection around what it inserted, which made the first
+  // dictated sentence show up highlighted. Drop the selection while dictating; the
+  // caret goes back after the new text when dictation stops.
+  sel.removeAllRanges();
+  insertedLen = 0; lastNode = null;
+  return textBefore(interim).slice(-300);
+}
+function applyResult(r) {
+  if (r.command) runVoiceCommand(r.command);
+  if (picking) {                     // choosing a document: what you say is a name, not text
+    const said = r.final.slice(insertedLen); insertedLen = r.final.length;
+    heardEl.textContent = r.interim || "";
+    if (said.trim()) pickHeard(said);
+    return;
+  }
+  if (!interim) {
+    if (recording && !docName && r.final.length > insertedLen) {
+      insertedLen = r.final.length;
+      status("No document is open, so that wasn't kept. Say “open document” and a name.", 6000);
+    }
+    return;
+  }
+  let add = r.final.slice(insertedLen);
+  insertedLen = r.final.length;
+  if (add) {
+    const before = lastNode ? "x" : textBefore(interim);
+    if (!lastNode) add = add.replace(/^\s+/, "");
+    if (!lastNode && before && !/\s$/.test(before)) add = " " + add;
+    lastNode = document.createTextNode(add);
+    interim.before(lastNode);
+    scheduleSave();
+  }
+  const pre = (insertedLen || (textBefore(interim) && !/\s$/.test(textBefore(interim)))) ? " " : "";
+  interim.textContent = r.interim ? pre + r.interim : "";
+  // keep the words being spoken in view
+  const box = interim.getBoundingClientRect();
+  if (box.bottom > innerHeight * 0.7) scroller.scrollBy({ top: box.bottom - innerHeight * 0.55, behavior: "smooth" });
+  if (r.ms) status("listening · " + r.ms + " ms");
+}
+function endInsert() {
+  if (!interim) return;
+  const after = lastNode || interim.previousSibling;
+  interim.remove(); interim = null;
+  editor.normalize();
+  editor.focus();
+  if (after && after.parentNode) {
+    const r = document.createRange(); r.setStartAfter(after); r.collapse(true);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+  }
+  scheduleSave();
+}
+
+/* ---------- microphone ---------- */
+async function listMics() {
+  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput");
+  const keep = micSel.value || localStorage.getItem("mic") || "";
+  micSel.innerHTML = "";
+  for (const d of devs) {
+    const o = document.createElement("option");
+    o.value = d.deviceId; o.textContent = d.label || "Microphone"; micSel.append(o);
+  }
+  if (keep && devs.some(d => d.deviceId === keep)) micSel.value = keep;
+  else { const b = devs.find(d => /macbook|built-in/i.test(d.label)); if (b) micSel.value = b.deviceId; }
+}
+micSel.onchange = () => localStorage.setItem("mic", micSel.value);
+listMics();
+
+let carry = new Float32Array(0);
+function toSR(input, rate) {
+  const buf = new Float32Array(carry.length + input.length);
+  buf.set(carry); buf.set(input, carry.length);
+  const ratio = rate / SR, n = Math.floor(buf.length / ratio), out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.floor(i * ratio), b = Math.floor((i + 1) * ratio);
+    let s = 0; for (let j = a; j < b; j++) s += buf[j];
+    out[i] = s / (b - a);
+  }
+  carry = buf.slice(Math.floor(n * ratio));
+  return out;
+}
+const workletSrc = `class Tap extends AudioWorkletProcessor {
+  process(i) { const c = i[0][0]; if (c) this.port.postMessage(c.slice(0)); return true; } }
+registerProcessor("tap", Tap);`;
+
+async function start() {
+  const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+  if (micSel.value) audio.deviceId = { exact: micSel.value };
+  stream = await navigator.mediaDevices.getUserMedia({ audio });
+  await listMics();
+  ctx = new AudioContext(); await ctx.resume();
+  await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([workletSrc], { type: "application/javascript" })));
+  const src = ctx.createMediaStreamSource(stream);
+  const node = new AudioWorkletNode(ctx, "tap");
+  carry = new Float32Array(0); pending = []; pendingLen = 0;
+  node.port.onmessage = (e) => {
+    const c = toSR(e.data, ctx.sampleRate); pending.push(c); pendingLen += c.length;
+    let sum = 0; for (let i = 0; i < c.length; i++) sum += c[i] * c[i];
+    levelEl.style.width = Math.min(100, Math.sqrt(sum / Math.max(1, c.length)) * 600) + "%";
+  };
+  const mute = ctx.createGain(); mute.gain.value = 0;
+  src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+
+  insertedLen = 0;
+  const context = docName ? beginInsert() : "";   // nothing open: listen for commands only
+  await fetch("/start", { method: "POST", body: JSON.stringify({ context }) });
+  recording = true; recDot.classList.add("on"); toggleBtn.textContent = "Stop (⌘L)";
+  status("listening · " + stream.getAudioTracks()[0].label, 2500);
+  if (!loopRunning) sendLoop();
+}
+function takePending() {
+  const out = new Float32Array(pendingLen); let o = 0;
+  for (const c of pending) { out.set(c, o); o += c.length; }
+  pending = []; pendingLen = 0; return out;
+}
+async function sendLoop() {
+  loopRunning = true;
+  while (recording) {
+    if (pendingLen < SR * 0.3) { await new Promise(r => setTimeout(r, 80)); continue; }
+    try {
+      const r = await fetch("/chunk", { method: "POST", body: takePending().buffer });
+      applyResult(await r.json());
+    } catch (e) { status("server not reachable", 8000); }
+  }
+  loopRunning = false;
+}
+async function stop() {
+  recording = false; recDot.classList.remove("on"); toggleBtn.textContent = "Talk (⌘L)";
+  levelEl.style.width = "0";
+  stream?.getTracks().forEach(t => t.stop()); await ctx?.close();
+  while (loopRunning) await new Promise(r => setTimeout(r, 30));
+  if (pendingLen) applyResult(await (await fetch("/chunk", { method: "POST", body: takePending().buffer })).json());
+  status("finishing…");
+  applyResult(await (await fetch("/stop", { method: "POST" })).json());
+  endInsert();
+}
+
+let busy = false;
+async function toggle() {
+  if (busy || (!recording && !live)) return; busy = true;
+  try { recording ? await stop() : await start(); }
+  catch (e) { status("mic error: " + e.message, 8000); if (interim) endInsert(); }
+  busy = false;
+}
+toggleBtn.onclick = toggle;
+toggleBtn.onmousedown = (e) => e.preventDefault();  // keep the cursor where it is in the text
+
+const copyBtn = document.getElementById("copyall");
+copyBtn.onmousedown = (e) => e.preventDefault();
+copyBtn.onclick = async () => {
+  if (!docName) { status("no document is open", 3000); return; }
+  const text = docText();
+  await navigator.clipboard.writeText(text);
+  status("copied all of " + docName + " · " + words(text) + " words", 2500);
+};
+
+// Full screen. Esc is left to Chrome, so it leaves full screen as usual.
+const fullBtn = document.getElementById("full");
+fullBtn.onmousedown = (e) => e.preventDefault();
+fullBtn.onclick = async () => {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else await document.documentElement.requestFullscreen();
+};
+document.addEventListener("fullscreenchange", () => {
+  fullBtn.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
+});
+
+// Command-L starts and stops talking.
+document.addEventListener("keydown", (e) => {
+  if (e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey && e.code === "KeyL") {
+    e.preventDefault(); e.stopPropagation(); if (!e.repeat) toggle();
+  }
+}, true);
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# your writing and this Mac's settings never go to GitHub
+drafts/
+settings.json
+*.tmp
+server.log
+Local Dictation.app/
+.app_build.applescript
+.DS_Store
+__pycache__/

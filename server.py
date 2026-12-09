@@ -1,0 +1,603 @@
+"""Local live dictation server.
+
+Runs Whisper large-v3-turbo (mlx-whisper) entirely on this Mac. The browser page
+streams 16 kHz microphone audio here in small chunks; this server re-transcribes the
+current phrase as it grows (provisional text) and locks it in once you pause
+(final text). Nothing is sent off the machine: Hugging Face is forced offline and the
+server only listens on 127.0.0.1.
+
+Run:
+    python3 server.py
+then open http://127.0.0.1:8765 in Chrome (or use the Local Dictation app; see README.md).
+"""
+
+import hashlib
+import json
+import difflib
+import os
+import re
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+# Use the model already on disk and never call out. The very first run on a new Mac has no
+# model yet, so that one run downloads it (about 1.6 GB) from Hugging Face.
+_HF_CACHE = Path(os.environ.get("HF_HUB_CACHE")
+                 or Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface")) / "hub")
+FIRST_RUN = not (_HF_CACHE / "models--mlx-community--whisper-large-v3-turbo").exists()
+if not FIRST_RUN:
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+
+import mlx_whisper  # noqa: E402
+import numpy as np  # noqa: E402
+
+MODEL = "mlx-community/whisper-large-v3-turbo"
+SR = 16000
+PORT = 8765
+HERE = Path(__file__).resolve().parent
+
+FRAME = int(0.03 * SR)          # 30 ms frames for the speech detector
+SPEECH_RMS = 0.012              # a frame louder than this counts as speech
+SILENCE_TO_FINALIZE = 0.8       # seconds of quiet after speech that ends a phrase
+MAX_PHRASE = 25.0               # force a phrase to end at this length (seconds)
+
+# Whisper sometimes "hears" these in near-silence; drop them when they stand alone.
+HALLUCINATIONS = {
+    "thank you.", "thank you", "thanks for watching!", "thanks for watching.",
+    "you", "bye.", ".",
+}
+
+# A punctuated sentence in the prompt nudges Whisper to punctuate and capitalize.
+PUNCT_HINT = "Hello. This is a dictated draft of a book, written with full punctuation, capital letters, and quotation marks."
+
+DRAFTS = HERE / "drafts"         # every document is a .txt file in here
+BACKUPS = DRAFTS / "backups"
+STATE = DRAFTS / ".last_open"    # name of the document that was open last
+DEFAULT_DOC = "draft"
+
+SNAPSHOT_EVERY = 5 * 60     # while the text is changing, keep a dated copy at most this often
+BIG_CUT = 300               # a save that removes more than this many characters gets a copy first
+KEEP_ALL_DAYS = 7           # keep every snapshot this long; after that, the last one of each day
+SAVE_LOCK = threading.Lock()
+
+# Off-machine backup: copies of every document go into a folder the person picks on this Mac,
+# normally a Google Drive folder, which the Google Drive app then uploads. The choice is kept
+# in settings.json next to this file and never leaves this Mac.
+SETTINGS = HERE / "settings.json"
+BACKUP_EVERY = 3 * 60       # check for changed documents this often (seconds)
+BACKUP_SUBFOLDER = "Local Dictation"
+BACKUP_LOCK = threading.Lock()
+BACKUP_STATE = {"last": None, "error": None}
+
+
+class Session:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.doc_context = ""
+        self.reset()
+
+    def reset(self):
+        self.buf = np.zeros(0, dtype=np.float32)
+        self.finals = []
+        self.interim = ""
+        self.command = None
+
+    def context(self):
+        # the text just before the cursor, plus whatever was said so far this session
+        text = (self.doc_context + " " + " ".join(self.finals)).strip()
+        return (PUNCT_HINT + " " + text[-300:]).strip()
+
+
+S = Session()
+MODEL_LOCK = threading.Lock()
+
+
+def frame_rms(audio):
+    n = len(audio) // FRAME
+    if n == 0:
+        return np.zeros(0)
+    frames = audio[: n * FRAME].reshape(n, FRAME)
+    return np.sqrt((frames ** 2).mean(axis=1))
+
+
+def has_speech(audio):
+    rms = frame_rms(audio)
+    # need a few loud frames, not one click
+    return int((rms > SPEECH_RMS).sum()) >= 4
+
+
+def trailing_silence(audio):
+    rms = frame_rms(audio)
+    quiet = 0
+    for v in rms[::-1]:
+        if v > SPEECH_RMS:
+            break
+        quiet += 1
+    return quiet * FRAME / SR
+
+
+def transcribe(audio, prompt):
+    if len(audio) < int(0.3 * SR) or not has_speech(audio):
+        return ""
+    with MODEL_LOCK:
+        result = mlx_whisper.transcribe(
+            audio,
+            path_or_hf_repo=MODEL,
+            language="en",
+            temperature=0.0,
+            condition_on_previous_text=False,
+            initial_prompt=prompt,
+            verbose=None,
+        )
+    parts = []
+    for seg in result.get("segments", []):
+        if seg.get("no_speech_prob", 0) > 0.6 and seg.get("avg_logprob", 0) < -1.0:
+            continue
+        parts.append(seg["text"].strip())
+    text = " ".join(p for p in parts if p).strip()
+    if text.lower() in HALLUCINATIONS:
+        return ""
+    return text
+
+
+COMMAND = re.compile(r"^(new|open) document(?: called| named)?[ ,:]+(.+)$", re.I)
+CLOSE = re.compile(r"^close (?:the |this |current |the current )?document$", re.I)
+LIST = re.compile(r"^(?:open|show)(?: a| the| my)? documents?$", re.I)
+
+
+def as_command(text):
+    """'New document Salamander.' or 'Open document Panda.' as a phrase of its own."""
+    text = text.strip().strip(".!?,;: ").strip()
+    if CLOSE.match(text):
+        return {"action": "close", "name": None}
+    if LIST.match(text):
+        return {"action": "list", "name": None}
+    m = COMMAND.match(text)
+    if not m:
+        return None
+    name = clean_name(m.group(2))
+    return {"action": m.group(1).lower(), "name": name} if name else None
+
+
+def finalize_locked():
+    text = transcribe(S.buf, S.context())
+    cmd = as_command(text) if text else None
+    if cmd:
+        S.command = cmd
+    elif text:
+        S.finals.append(text)
+    S.buf = np.zeros(0, dtype=np.float32)
+    S.interim = ""
+
+
+def handle_chunk(samples):
+    t0 = time.time()
+    with S.lock:
+        S.buf = np.concatenate([S.buf, samples])
+        dur = len(S.buf) / SR
+        if not has_speech(S.buf):
+            # nothing said yet: keep only a short lead-in so the phrase start isn't clipped
+            S.buf = S.buf[-int(0.5 * SR):]
+            S.interim = ""
+        elif trailing_silence(S.buf) >= SILENCE_TO_FINALIZE or dur >= MAX_PHRASE:
+            finalize_locked()
+        else:
+            S.interim = transcribe(S.buf, S.context())
+        return state(t0)
+
+
+def state(t0=None):
+    cmd, S.command = S.command, None   # hand a voice command to the page once
+    return {
+        "final": " ".join(S.finals),
+        "interim": S.interim,
+        "command": cmd,
+        "ms": int((time.time() - t0) * 1000) if t0 else 0,
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path in ("/", "/index.html"):
+            body = (HERE / "index.html").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self._json({"error": "not found"}, 404)
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", 0))
+        data = self.rfile.read(length) if length else b""
+        if self.path == "/chunk":
+            samples = np.frombuffer(data, dtype="<f4").astype(np.float32)
+            self._json(handle_chunk(samples))
+        elif self.path == "/start":
+            body = json.loads(data or b"{}")
+            with S.lock:
+                S.reset()
+                S.doc_context = body.get("context", "")[-300:]
+                self._json(state())
+        elif self.path == "/save":
+            body = json.loads(data)
+            self._json(*save_doc(body.get("name"), body["text"], body.get("base")))
+        elif self.path == "/load":
+            body = json.loads(data or b"{}")
+            self._json(*load_doc(body.get("name")))
+        elif self.path == "/new":
+            body = json.loads(data or b"{}")
+            self._json(*new_doc(body.get("name", "")))
+        elif self.path == "/rename":
+            body = json.loads(data or b"{}")
+            self._json(*rename_doc(body.get("name"), body.get("to", "")))
+        elif self.path == "/close":
+            with SAVE_LOCK:
+                remember_open("")   # nothing open: next start shows the document list
+            self._json({"closed": True})
+        elif self.path == "/backup/status":
+            self._json(backup_status())
+        elif self.path == "/backup/choose":
+            self._json(*choose_backup_folder())
+        elif self.path == "/backup/now":
+            run_backup()
+            self._json(backup_status())
+        elif self.path == "/backup/off":
+            with BACKUP_LOCK:
+                settings = load_settings(); settings.pop("backup_folder", None); save_settings(settings)
+            self._json(backup_status())
+        elif self.path == "/docs":
+            self._json({"docs": list_docs(), "folder": str(DRAFTS)})
+        elif self.path == "/stop":
+            t0 = time.time()
+            with S.lock:
+                finalize_locked()
+                self._json(state(t0))
+        elif self.path == "/clear":
+            with S.lock:
+                S.reset()
+                self._json(state())
+        else:
+            self._json({"error": "not found"}, 404)
+
+
+def warm_up():
+    # load the model once so the first real phrase isn't slow
+    t = np.linspace(0, 1, SR, dtype=np.float32)
+    mlx_whisper.transcribe(0.05 * np.sin(2 * np.pi * 220 * t), path_or_hf_repo=MODEL,
+                           language="en", verbose=None)
+
+
+def clean_name(name):
+    # a document name becomes a file name: keep letters, numbers, spaces, - and _
+    name = re.sub(r"[^\w \-]", "", name or "").strip()
+    name = re.sub(r"\s+", " ", name)[:80].strip()
+    return "" if name.startswith(".") else name
+
+
+def doc_path(name):
+    return DRAFTS / f"{name}.txt"
+
+
+def doc_names():
+    return [f.stem for f in DRAFTS.glob("*.txt")] if DRAFTS.exists() else []
+
+
+def find_doc(name, fuzzy=False):
+    """The existing document with this name, ignoring capitals (and, for voice, near misses)."""
+    names = doc_names()
+    for n in names:
+        if n.lower() == name.lower():
+            return n
+    if fuzzy:
+        close = difflib.get_close_matches(name.lower(), [n.lower() for n in names], n=1, cutoff=0.75)
+        if close:
+            return next(n for n in names if n.lower() == close[0])
+    return None
+
+
+def list_docs():
+    docs = []
+    for n in doc_names():
+        st = doc_path(n).stat()
+        docs.append({"name": n, "modified": st.st_mtime, "size": st.st_size})
+    return sorted(docs, key=lambda d: -d["modified"])
+
+
+def read_doc(name):
+    p = doc_path(name)
+    return p.read_text(encoding="utf-8") if p.exists() else ""
+
+
+def version_of(text):
+    # the version is a fingerprint of the saved text, so it survives restarts and
+    # also notices if the file was changed in another program
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def remember_open(name):
+    DRAFTS.mkdir(exist_ok=True)
+    STATE.write_text(name, encoding="utf-8")
+
+
+def last_open():
+    if STATE.exists():
+        saved = STATE.read_text(encoding="utf-8").strip()
+        if not saved:
+            return None          # the last document was closed
+        n = find_doc(saved)
+        if n:
+            return n
+    if find_doc(DEFAULT_DOC):
+        return find_doc(DEFAULT_DOC)
+    docs = list_docs()
+    return docs[0]["name"] if docs else DEFAULT_DOC
+
+
+def doc_info(name):
+    text = read_doc(name)
+    return {"name": name, "text": text, "version": version_of(text), "path": str(doc_path(name))}
+
+
+def load_doc(name=None):
+    with SAVE_LOCK:
+        if name:
+            found = find_doc(clean_name(name), fuzzy=True)
+            if not found:
+                return {"error": f"There's no document called {name}."}, 404
+            name = found
+        else:
+            name = last_open()
+            if name is None:
+                return {"name": None, "text": "", "version": None, "path": str(DRAFTS)}, 200
+        remember_open(name)
+        return doc_info(name), 200
+
+
+def new_doc(name):
+    with SAVE_LOCK:
+        name = clean_name(name)
+        if not name:
+            return {"error": "A document needs a name with at least one letter or number."}, 400
+        existing = find_doc(name)
+        if existing:
+            # never replace a document: opening a name that's taken opens that document
+            remember_open(existing)
+            return {**doc_info(existing), "existed": True}, 200
+        DRAFTS.mkdir(exist_ok=True)
+        doc_path(name).write_text("", encoding="utf-8")
+        remember_open(name)
+        return doc_info(name), 200
+
+
+def rename_doc(name, to):
+    with SAVE_LOCK:
+        to = clean_name(to)
+        if not name or not doc_path(name).exists():
+            return {"error": "That document doesn't exist any more."}, 404
+        if not to:
+            return {"error": "A document needs a name with at least one letter or number."}, 400
+        clash = find_doc(to)
+        if clash and clash != name:
+            return {"error": f"There's already a document called {clash}."}, 409
+        if to != name:
+            # a change of capitals only still needs a two-step rename on the Mac's disk
+            tmp = doc_path(name).with_suffix(".renaming")
+            doc_path(name).rename(tmp)
+            tmp.rename(doc_path(to))
+        remember_open(to)
+        return doc_info(to), 200
+
+
+def stamp():
+    return time.strftime("%Y-%m-%d_%H%M%S")
+
+
+def unique(path):
+    # never overwrite an existing backup, even two in the same second
+    n = 2
+    while path.exists():
+        path = path.with_name(f"{path.stem.rsplit('~', 1)[0]}~{n}{path.suffix}")
+        n += 1
+    return path
+
+
+SNAP = re.compile(r"^(?P<name>.+)_\d{4}-\d{2}-\d{2}_\d{6}(?:_[a-z_]+)?(?:~\d+)?$")
+
+
+def snapshots_of(name):
+    # backups are named <document>_<date>_<time>.txt; conflict copies start with conflict_
+    out = []
+    for f in BACKUPS.glob("*.txt") if BACKUPS.exists() else []:
+        m = SNAP.match(f.stem)
+        if m and not f.stem.startswith("conflict_") and m.group("name") == name:
+            out.append(f)
+    return out
+
+
+def snapshot(name, text, label=""):
+    if not text.strip():
+        return
+    BACKUPS.mkdir(parents=True, exist_ok=True)
+    unique(BACKUPS / f"{name}_{stamp()}{label}.txt").write_text(text, encoding="utf-8")
+    prune_snapshots(name)
+
+
+def last_snapshot_age(name):
+    snaps = [f.stat().st_mtime for f in snapshots_of(name)]
+    return time.time() - max(snaps) if snaps else float("inf")
+
+
+def prune_snapshots(name):
+    # keep every snapshot from the last week; for older days keep only the last one of the
+    # day. Conflict copies are never deleted.
+    cutoff = time.time() - KEEP_ALL_DAYS * 86400
+    by_day = {}
+    for f in snapshots_of(name):
+        mt = f.stat().st_mtime
+        if mt >= cutoff:
+            continue
+        by_day.setdefault(time.strftime("%Y-%m-%d", time.localtime(mt)), []).append((mt, f))
+    for files in by_day.values():
+        files.sort()
+        for _, f in files[:-1]:
+            f.unlink()
+
+
+def write_doc(name, text):
+    DRAFTS.mkdir(exist_ok=True)
+    tmp = doc_path(name).with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(doc_path(name))  # atomic: a crash mid-save can't leave a half-written file
+
+
+def save_doc(name, text, base):
+    """Save only if the window saving it had the latest version. Never overwrite newer text."""
+    with SAVE_LOCK:
+        if not name or not doc_path(name).exists():
+            # unknown or renamed document: keep the text, touch nothing else
+            BACKUPS.mkdir(parents=True, exist_ok=True)
+            path = unique(BACKUPS / f"conflict_{clean_name(name) or 'unnamed'}_{stamp()}.txt")
+            path.write_text(text, encoding="utf-8")
+            return {"conflict": True, "kept": str(path)}, 409
+        current = read_doc(name)
+        cur_version = version_of(current)
+        if text == current:
+            return {"saved": len(text), "version": cur_version}, 200
+        if base != cur_version:
+            # this window is out of date: keep its text in a separate file, touch nothing else
+            BACKUPS.mkdir(parents=True, exist_ok=True)
+            path = unique(BACKUPS / f"conflict_{name}_{stamp()}.txt")
+            path.write_text(text, encoding="utf-8")
+            return {"conflict": True, "kept": str(path), "version": cur_version}, 409
+        if len(current) - len(text) > BIG_CUT:
+            snapshot(name, current, "_before_big_cut")
+        elif last_snapshot_age(name) >= SNAPSHOT_EVERY:
+            snapshot(name, current)
+        write_doc(name, text)
+        return {"saved": len(text), "version": version_of(text)}, 200
+
+
+def backup_docs():
+    # each time the server starts, keep a dated copy of every document as it was
+    for n in doc_names():
+        snapshot(n, read_doc(n), "_server_start")
+
+
+def load_settings():
+    try:
+        return json.loads(SETTINGS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_settings(settings):
+    tmp = SETTINGS.with_suffix(".tmp")
+    tmp.write_text(json.dumps(settings, indent=2), encoding="utf-8")
+    tmp.replace(SETTINGS)
+
+
+def backup_folder():
+    f = load_settings().get("backup_folder")
+    return Path(f) if f else None
+
+
+def backup_status():
+    folder = backup_folder()
+    return {"folder": str(folder) if folder else None, "last": BACKUP_STATE["last"],
+            "error": BACKUP_STATE["error"] if folder else None}
+
+
+def choose_backup_folder():
+    """Show the Mac's folder picker, opened where Google Drive keeps its folders."""
+    start = Path.home() / "Library" / "CloudStorage"
+    if not start.exists():
+        start = Path.home()
+    script = (
+        'tell me to activate\n'
+        f'set f to choose folder with prompt "Choose where Local Dictation should back up your documents. '
+        f'A folder called {BACKUP_SUBFOLDER} will be made inside it." '
+        f'default location (POSIX file "{start}")\n'
+        'POSIX path of f'
+    )
+    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    if r.returncode != 0:
+        return {**backup_status(), "cancelled": True}, 200
+    chosen = Path(r.stdout.strip())
+    folder = chosen if chosen.name == BACKUP_SUBFOLDER else chosen / BACKUP_SUBFOLDER
+    settings = load_settings(); settings["backup_folder"] = str(folder); save_settings(settings)
+    BACKUP_STATE["last"] = None
+    run_backup()
+    return backup_status(), 200
+
+
+def copy_if_changed(text, dest):
+    data = text.encode("utf-8")
+    if dest.exists() and dest.read_bytes() == data:
+        return False
+    tmp = dest.with_name(dest.name + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(dest)
+    return True
+
+
+def run_backup():
+    """Copy changed documents to the backup folder, plus one dated copy of everything per day.
+    Never deletes anything there: a renamed or deleted document keeps its old copy."""
+    folder = backup_folder()
+    if not folder:
+        return
+    with BACKUP_LOCK:
+        try:
+            if not folder.parent.exists():
+                raise OSError(f"The backup folder isn't there: {folder.parent}. Is Google Drive running and signed in?")
+            folder.mkdir(exist_ok=True)
+            with SAVE_LOCK:
+                docs = {n: read_doc(n) for n in doc_names()}
+            for name, text in docs.items():
+                copy_if_changed(text, folder / f"{name}.txt")
+            settings = load_settings()
+            today = time.strftime("%Y-%m-%d")
+            if settings.get("last_daily") != today and docs:
+                day = folder / "daily" / today
+                day.mkdir(parents=True, exist_ok=True)
+                for name, text in docs.items():
+                    copy_if_changed(text, day / f"{name}.txt")
+                settings["last_daily"] = today
+                save_settings(settings)
+            BACKUP_STATE.update(last=time.time(), error=None)
+        except OSError as e:
+            BACKUP_STATE["error"] = str(e)
+
+
+def backup_loop():
+    while True:
+        time.sleep(BACKUP_EVERY)
+        run_backup()
+
+
+if __name__ == "__main__":
+    backup_docs()
+    run_backup()
+    threading.Thread(target=backup_loop, daemon=True).start()
+    if FIRST_RUN:
+        print("First run: downloading Whisper large-v3-turbo (about 1.6 GB, one time only)...", flush=True)
+    print("Loading Whisper large-v3-turbo (local)...", flush=True)
+    warm_up()
+    print(f"Ready: open http://127.0.0.1:{PORT} in Chrome", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
