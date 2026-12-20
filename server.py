@@ -365,6 +365,9 @@ def load_doc(name=None):
             name = last_open()
             if name is None:
                 return {"name": None, "text": "", "version": None, "path": str(DRAFTS)}, 200
+            if not doc_path(name).exists():
+                # first run: make the empty document, or every save of it would be refused
+                write_doc(name, "")
         remember_open(name)
         return doc_info(name), 200
 

@@ -29,6 +29,11 @@ on focusExisting()
 					set dw to window id (id of w)
 					if minimized of dw then set minimized of dw to false
 					set active tab index of dw to i
+					-- a working page ends in #live and has the app's title; a locked page or
+					-- one that failed to load doesn't, so reload it
+					if not (URL of t ends with "#live" and title of t contains "Local Dictation") then
+						tell active tab of dw to reload
+					end if
 					set index of dw to 1
 					activate
 					delay 0.3
@@ -46,7 +51,9 @@ on run
 	set folderPath to do shell script "dirname " & quoted form of appPath
 	if not serverUp() then
 		display notification "Loading the speech model. This takes a few seconds." with title "Local Dictation"
-		do shell script "cd " & quoted form of folderPath & " && nohup " & quoted form of py & " server.py > server.log 2>&1 &"
+		-- the braces matter: without them the shell that waits on the server keeps this
+		-- script's output open, and "do shell script" hangs until the server quits
+		do shell script "cd " & quoted form of folderPath & " && { nohup " & quoted form of py & " server.py > server.log 2>&1 < /dev/null & }"
 		set ready to false
 		repeat 90 times
 			delay 1
