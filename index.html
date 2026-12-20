@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Local Dictation</title>
+<title>Stentor</title>
 <style>
   html, body { margin: 0; height: 100%; background: #0d0d0d; }
   body { color: #b4b4b4; font: 300 18px/1.8 ui-monospace, "SF Mono", Menlo, monospace;
@@ -155,13 +155,13 @@ async function lock(kind, kept) {
   locked = true; live = false;
   editor.contentEditable = "false"; document.body.classList.add("locked");
   document.getElementById("locktext").textContent = kind === "open"
-    ? "Local Dictation is open in another window, so this one is locked and can't change anything. Everything typed here was saved first."
+    ? "Stentor is open in another window, so this one is locked and can't change anything. Everything typed here was saved first."
     : "This document was changed somewhere else after this window opened it, so this window is locked and didn't overwrite it. What this window had is kept in " + kept;
   if (recording) { try { await stop(); } catch (e) {} }
 }
 document.getElementById("takeover").onclick = () => location.reload();
 
-const chan = new BroadcastChannel("local-dictation");
+const chan = new BroadcastChannel("stentor");
 const myId = Math.random().toString(36).slice(2);
 chan.addEventListener("message", async (e) => {
   const m = e.data;
@@ -203,7 +203,7 @@ const nameEl = document.getElementById("docname");
 function show(info) {
   editor.textContent = info.text; savedText = info.text; version = info.version;
   docName = info.name; nameEl.textContent = info.name || "";
-  document.title = info.name ? info.name + " · Local Dictation" : "Local Dictation";
+  document.title = info.name ? info.name + " · Stentor" : "Stentor";
   document.body.classList.toggle("nodoc", !info.name);
   if (!locked) editor.contentEditable = info.name ? "plaintext-only" : "false";
   if (info.name) { placeCaretAtEnd(); scroller.scrollTop = scroller.scrollHeight; }
@@ -244,7 +244,7 @@ function renameDoc(to) {
     const { ok, j } = await post("/rename", { name: docName, to });
     if (!ok) { status(j.error, 5000); return; }
     docName = j.name; version = j.version; nameEl.textContent = j.name;
-    document.title = j.name + " · Local Dictation";
+    document.title = j.name + " · Stentor";
     status("renamed to " + j.name, 3000);
   });
   return saveChain;

@@ -3,7 +3,7 @@ drafts/
 settings.json
 *.tmp
 server.log
-Local Dictation.app/
+Stentor.app/
 .DS_Store
 __pycache__/
 

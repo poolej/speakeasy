@@ -1,4 +1,4 @@
-# Local Dictation
+# Stentor
 
 A dark, distraction-free writing window you can type in or talk to. Speech is turned into text by
 Whisper (large-v3-turbo) running entirely on your Mac. Your voice and your writing are not sent
@@ -14,30 +14,33 @@ Python and everything else.
 
        xcode-select --install
 
-2. Get the code. It stays in this folder, along with your writing, so pick a place to keep it
-   (this puts it in your home folder):
+2. Get the code. This repository is private, so sign in to GitHub first. Download GitHub's Mac
+   installer from https://cli.github.com and open it, then run this and choose GitHub.com, HTTPS,
+   Yes, and Login with a web browser:
 
-       cd ~
-       git clone https://github.com/poolej/local-dictation.git
+       gh auth login
 
-   This repository is private, so git asks for a GitHub username and password. For the password,
-   use an access token, not your GitHub password. On someone else's Mac, use a fine-grained token
-   that can only read this one repository (GitHub: Settings, Developer settings, Personal access
-   tokens, Fine-grained tokens; Repository access: only local-dictation; Contents: Read-only).
+   Then download the code. It stays in this folder, along with your writing (this puts it in your
+   home folder):
+
+       gh repo clone poolej/stentor ~/stentor
+
+   On someone else's Mac, `gh auth logout` signs you out again when you're done. You'd sign in
+   again to update.
 
 3. Install. This downloads about 2 GB, including the Whisper speech model:
 
-       cd ~/local-dictation
+       cd ~/stentor
        bash install.sh
 
-4. Drag Local Dictation from the Finder window that opens to the Dock, and click it. The first
+4. Drag Stentor from the Finder window that opens to the Dock, and click it. The first
    time you press Talk, macOS asks to use the microphone: allow it.
 
 To update later, quit the app and run this. Your writing isn't touched:
 
-    cd ~/local-dictation && git pull && bash install.sh
+    cd ~/stentor && git pull && bash install.sh
 
-Don't delete the local-dictation folder: your documents are in its drafts folder. If you move it,
+Don't delete the stentor folder: your documents are in its drafts folder. If you move it,
 run `bash install.sh` again in the new place.
 
 ## Using it
@@ -71,6 +74,6 @@ after it:
 
 Install Google Drive for desktop and sign in to the Google account you want to use. In Local
 Dictation, open Documents and click "Choose backup folder…", then pick that account's My Drive.
-A "Local Dictation" folder is made there with the latest copy of every document, plus a "daily"
+A "Stentor" folder is made there with the latest copy of every document, plus a "daily"
 folder with one dated copy per day. Each Mac chooses its own folder, so each person backs up to
 their own account. The choice is stored in settings.json, which stays on that Mac.
