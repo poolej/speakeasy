@@ -4,6 +4,9 @@ settings.json
 *.tmp
 server.log
 Local Dictation.app/
-.app_build.applescript
 .DS_Store
 __pycache__/
+
+# built on each Mac
+.venv/
+.tools/

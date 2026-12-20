@@ -128,10 +128,6 @@ const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const words = (t) => t.split(/\s+/).filter(Boolean).length.toLocaleString();
 let saveTimer, savedText = null, version = null, live = false, locked = false, docName = null;
 let saveChain = Promise.resolve();
-// The Dock app reads this mark: a window without "#live" is locked or failed to load, and the
-// app reloads it instead of bringing a dead window to the front.
-function markLive(on) { history.replaceState(null, "", location.pathname + (on ? "#live" : "")); }
-markLive(false);
 editor.contentEditable = "false";  // until the draft has loaded
 
 function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 800); }
@@ -156,7 +152,7 @@ window.addEventListener("beforeunload", () => {
 
 async function lock(kind, kept) {
   if (locked) return;
-  locked = true; live = false; markLive(false);
+  locked = true; live = false;
   editor.contentEditable = "false"; document.body.classList.add("locked");
   document.getElementById("locktext").textContent = kind === "open"
     ? "Local Dictation is open in another window, so this one is locked and can't change anything. Everything typed here was saved first."
@@ -198,7 +194,7 @@ async function claim() {
 (async () => {
   await claim();
   const r = await (await fetch("/load", { method: "POST", body: "{}" })).json();
-  live = true; show(r); markLive(true);
+  live = true; show(r);
   status(r.name ? r.name + " · " + r.path : "no document open", 4000);
 })();
 
@@ -555,7 +551,7 @@ copyBtn.onclick = async () => {
   status("copied all of " + docName + " · " + words(text) + " words", 2500);
 };
 
-// Full screen. Esc is left to Chrome, so it leaves full screen as usual.
+// Full screen. Esc is left to the browser, so it leaves full screen as usual.
 const fullBtn = document.getElementById("full");
 fullBtn.onmousedown = (e) => e.preventDefault();
 fullBtn.onclick = async () => {

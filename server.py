@@ -8,7 +8,7 @@ server only listens on 127.0.0.1.
 
 Run:
     python3 server.py
-then open http://127.0.0.1:8765 in Chrome (or use the Local Dictation app; see README.md).
+then open http://127.0.0.1:8765 (normally the Local Dictation app does both; see README.md).
 """
 
 import hashlib
@@ -602,5 +602,5 @@ if __name__ == "__main__":
         print("First run: downloading Whisper large-v3-turbo (about 1.6 GB, one time only)...", flush=True)
     print("Loading Whisper large-v3-turbo (local)...", flush=True)
     warm_up()
-    print(f"Ready: open http://127.0.0.1:{PORT} in Chrome", flush=True)
+    print(f"Ready: open http://127.0.0.1:{PORT}", flush=True)
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

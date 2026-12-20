@@ -4,37 +4,46 @@ A dark, distraction-free writing window you can type in or talk to. Speech is tu
 Whisper (large-v3-turbo) running entirely on your Mac. Your voice and your writing are not sent
 anywhere, unless you turn on backups to a folder you choose, such as Google Drive.
 
-Needs a Mac with Apple silicon (M1 or later), Google Chrome, and Python 3.10 or later.
+Needs a Mac with Apple silicon (M1 or later) and macOS 14 or later. The installer takes care of
+Python and everything else.
 
 ## Setting it up on a Mac
 
-1. Get the code. In Terminal, go to a folder you'll keep it in and run:
+1. Get Apple's command line tools, if the Mac doesn't have them. In Terminal, run this and click
+   Install in the window that opens. Wait for it to finish:
 
+       xcode-select --install
+
+2. Get the code. It stays in this folder, along with your writing, so pick a place to keep it
+   (this puts it in your home folder):
+
+       cd ~
        git clone https://github.com/poolej/local-dictation.git
-       cd local-dictation
 
-2. Install the speech model's software:
+   This repository is private, so git asks for a GitHub username and password. For the password,
+   use an access token, not your GitHub password. On someone else's Mac, use a fine-grained token
+   that can only read this one repository (GitHub: Settings, Developer settings, Personal access
+   tokens, Fine-grained tokens; Repository access: only local-dictation; Contents: Read-only).
 
-       python3 -m pip install -r requirements.txt
+3. Install. This downloads about 2 GB, including the Whisper speech model:
 
-3. Run the server once by hand, so it can download the Whisper model (about 1.6 GB, one time
-   only). When it prints "Ready", press Control-C to stop it:
+       cd ~/local-dictation
+       bash install.sh
 
-       python3 server.py
+4. Drag Local Dictation from the Finder window that opens to the Dock, and click it. The first
+   time you press Talk, macOS asks to use the microphone: allow it.
 
-4. Build the app and put it in your Dock:
+To update later, quit the app and run this. Your writing isn't touched:
 
-       ./make_app.sh
+    cd ~/local-dictation && git pull && bash install.sh
 
-   This makes "Local Dictation.app" in the same folder. Drag it to the Dock. Leave the app in
-   this folder; it starts the server from here. The first time you click it, macOS may ask
-   whether Local Dictation can control Google Chrome: allow it. Chrome will ask once to use the
-   microphone: allow that too.
+Don't delete the local-dictation folder: your documents are in its drafts folder. If you move it,
+run `bash install.sh` again in the new place.
 
 ## Using it
 
-Click the app in the Dock. It starts the speech server if it isn't running and opens the writing
-window, or brings it to the front if it's already open.
+Click the app in the Dock. It starts the speech server, which takes a few seconds, and stops it
+when you quit. Quitting or closing the window saves first.
 
 - Command-L starts and stops listening. A red dot in the top right means it's listening.
 - Grey text is Whisper's working guess; it turns solid when you pause.
