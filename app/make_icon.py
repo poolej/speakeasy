@@ -1,5 +1,6 @@
 """Draws the app icon: a manuscript-style ink quill on glossy cut paper.
-Usage: python3 make_icon.py icon_1024.png   (needs pillow and numpy)"""
+Usage: python3 make_icon.py icon_1024.png [--rounded]   (needs pillow and numpy)
+--rounded is for macOS 15 and earlier, which show icons exactly as drawn."""
 import os,sys
 import numpy as np
 from PIL import Image,ImageDraw,ImageFilter,ImageChops
@@ -41,7 +42,7 @@ dist=np.where(sq>0,282-sq,412-np.maximum(np.abs(xx-511.5),np.abs(yy-511.5)))
 dist=np.minimum(dist,412-np.maximum(np.abs(xx-511.5),np.abs(yy-511.5)));sq=-dist
 gy,gx=np.gradient(sq);L=np.hypot(gx,gy)+1e-6;up=-gy/L
 def lighten(c,k): return c+(255-c)*k[...,None]
-def build(c):
+def build(c,rounded=False):
     c=c+(gr*9)[...,None];im=Image.fromarray(c.clip(0,255).astype(np.uint8)).convert("RGBA")
     a=ImageChops.offset(Q.getchannel("A"),10,16).filter(ImageFilter.GaussianBlur(10)).point(lambda v:int(v*.42));s=Image.new("RGBA",(1024,1024),(6,18,24,0));s.putalpha(a)
     im=Image.alpha_composite(Image.alpha_composite(im,s),Q);c=np.asarray(im.convert("RGB"),np.float32);qa=np.asarray(Q.getchannel("A"),np.float32)/255
@@ -52,5 +53,9 @@ def build(c):
     e=((xx-512)/640)**2+((yy-40)/388)**2;g=(1-sm(.975,1.0,e))*sm(15,20,dist);g*=.50-.36*np.clip((yy-115)/310,0,1);c=lighten(c,g*(1-.45*qa))
     c=lighten(c,.95*np.exp(-((dist-7)/3.2)**2)*np.clip(up,0,1)**1.5);c=lighten(c,.45*np.exp(-((dist-8)/4)**2)*np.clip(-up,0,1)**3)
     k=np.exp(-((dist-1)/2.2)**2);c=c*(1-.35*k)[...,None]
-    return Image.fromarray(c.clip(0,255).astype(np.uint8)).crop((100,100,924,924)).resize((1024,1024),Image.LANCZOS)
-if __name__=="__main__": build(background()).save(sys.argv[1])
+    im=Image.fromarray(c.clip(0,255).astype(np.uint8))
+    if not rounded: return im.crop((100,100,924,924)).resize((1024,1024),Image.LANCZOS)
+    # macOS 15 and earlier don't shape icons: bring the rounded corners, margin and shadow
+    m=Image.fromarray((sm(-.7,.7,dist)*255).astype(np.uint8));s=ImageChops.offset(m,0,10).filter(ImageFilter.GaussianBlur(10)).point(lambda v:int(v*.3))
+    out=Image.new("RGBA",(1024,1024),(0,0,0,0));out.putalpha(s);im=im.convert("RGBA");im.putalpha(m);return Image.alpha_composite(out,im)
+if __name__=="__main__": build(background(),"--rounded" in sys.argv).save(sys.argv[1])

@@ -16,7 +16,9 @@ if ! xcrun --find swiftc >/dev/null 2>&1; then echo "Apple's command line tools 
 NEW="$(mktemp -d)/Stentor.app"
 mkdir -p "$NEW/Contents/MacOS" "$NEW/Contents/Resources"
 xcrun swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -o "$NEW/Contents/MacOS/Stentor" "$DIR/app/Stentor.swift"
-cp "$DIR/app/icon.icns" "$NEW/Contents/Resources/icon.icns"
+# macOS 26 rounds the corners of icons itself; earlier versions need them already rounded
+ICON=icon.icns; [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ] || ICON=icon_macos15.icns
+cp "$DIR/app/$ICON" "$NEW/Contents/Resources/icon.icns"
 PLIST="$NEW/Contents/Info.plist"
 plutil -create xml1 "$PLIST"
 set_key() { plutil -insert "$1" -string "$2" "$PLIST"; }
