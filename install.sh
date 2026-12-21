@@ -1,7 +1,7 @@
 #!/bin/bash
 # Sets up Speakeasy on this Mac. Run it with:  bash install.sh
-# Everything goes in this folder, apart from the speech model and a copy of Python, which go
-# in your home folder (~/.cache/huggingface and ~/.local/share/uv). Safe to run again.
+# Everything goes in this folder, apart from the app (in Applications), the speech model and a
+# copy of Python (in ~/.cache/huggingface and ~/.local/share/uv). Safe to run again.
 set -e
 cd "$(dirname "$0")"
 stop() { echo; echo "$1"; exit 1; }
@@ -23,11 +23,13 @@ fi
 .venv/bin/python3 -c "" 2>/dev/null || "$UV" venv -q --clear --python 3.13 .venv
 "$UV" pip install -q --python .venv/bin/python3 -r requirements.txt
 
-echo "2 of 3  Downloading the speech model (about 1.6 GB, one time only)"
+echo "2 of 3  Getting the speech model (a 1.6 GB download the first time only)"
 .venv/bin/python3 -c 'from huggingface_hub import snapshot_download; snapshot_download("mlx-community/whisper-large-v3-turbo")'
 
 echo "3 of 3  Building the app"
-bash make_app.sh
+OUT="$(bash make_app.sh)"
+APP="${OUT##*Built: }"
 echo
-echo "Done. Drag Speakeasy from the Finder window to the Dock, then click it."
-[ -n "$NO_REVEAL" ] || open -R "Speakeasy.app"
+echo "Done. Speakeasy is in $(dirname "$APP"), and your writing will be kept in $PWD/drafts"
+echo "To keep it in the Dock: right-click its Dock icon, then Options, then Keep in Dock."
+[ -n "$NO_REVEAL" ] || open "$APP"

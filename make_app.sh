@@ -1,9 +1,16 @@
 #!/bin/bash
-# Builds "Speakeasy.app" in this folder. install.sh runs this for you; run it again
-# after moving the folder or changing anything in app/.
+# Builds Speakeasy.app and puts it in Applications. install.sh runs this for you; run it
+# again after moving this folder or changing anything in app/.
 set -e
 DIR="$(cd "$(dirname "$0")" && pwd)"
-APP="$DIR/Speakeasy.app"
+APPS="${SPEAKEASY_APPS:-/Applications}"
+[ -w "$APPS" ] || APPS="$HOME/Applications"
+mkdir -p "$APPS"
+APP="$APPS/Speakeasy.app"
+# never replace some other app that happens to be called Speakeasy
+if [ -e "$APP" ] && [ "$(defaults read "$APP/Contents/Info" CFBundleIdentifier 2>/dev/null)" != local.speakeasy ]; then
+  echo "There's already a different app called Speakeasy in $APPS. Move or rename it, then run this again."; exit 1
+fi
 
 # find a Python 3 that has mlx-whisper installed
 PY=""
@@ -37,7 +44,7 @@ plutil -insert NSHighResolutionCapable -bool YES "$PLIST"
 plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$PLIST"
 codesign --force -s - "$NEW" 2>/dev/null
 
-rm -rf "$APP"
+rm -rf "$APP" "$DIR/Speakeasy.app"   # the second is where older versions put it
 mv "$NEW" "$APP"
 touch "$APP"
 echo "Built: $APP"

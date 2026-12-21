@@ -74,7 +74,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
 
     func startServer() {
         guard let project = project, let python = setting("LDPython") else {
-            return fail("Speakeasy can't find its folder.", "It may have been moved. Run make_app.sh again in the folder where it is now.")
+            return fail("Speakeasy can't find its folder.", "Its folder may have been moved or deleted. Run the Speakeasy install command again; your writing is in the drafts folder inside it.")
         }
         let log = project.appendingPathComponent("server.log")
         FileManager.default.createFile(atPath: log.path, contents: nil)
