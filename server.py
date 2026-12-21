@@ -277,7 +277,8 @@ def next_default_name():
 def as_command(text):
     """'Check, new document Salamander.' or 'Check, open document Panda.' as a phrase of its own.
     Like every other command, it needs the trigger word first."""
-    lead = re.match(r"\s*" + re.escape(trigger_word()) + r"\b[\s.,!?:;]*", text, re.I)
+    # Whisper often hears "Check, list documents" as one word: "Checklist documents"
+    lead = re.match(r"\s*" + re.escape(trigger_word()) + r"(?:\b|(?=list\b))[\s.,!?:;-]*", text, re.I)
     if not lead:
         return None
     text = text[lead.end():].strip().strip(".!?,;: ").strip()
@@ -317,6 +318,11 @@ EDITS = [
     (r"(?:capitalize|caps|cap) that", {"edit": "case", "how": "title"}),
     (r"(?:all caps|upper ?case) that", {"edit": "case", "how": "upper"}),
     (r"(?:lower ?case|no caps) that", {"edit": "case", "how": "lower"}),
+    (r"(?:go|jump|move) to (?:the )?(?:top|start|beginning)(?: of (?:the )?(?:document|page))?"
+     r"|(?:top|start|beginning) of (?:the )?(?:document|page)", {"edit": "goto", "where": "start"}),
+    (r"(?:go|jump|move) to (?:the )?(?:end|bottom)(?: of (?:the )?(?:document|page))?"
+     r"|(?:end|bottom) of (?:the )?(?:document|page)", {"edit": "goto", "where": "end"}),
+    (r"delete (?:the )?(?:last|previous|that) paragraph", {"edit": "delpara"}),
     (r"stop listening|stop dictating|stop", {"edit": "stop"}),
     (r"read (?:it )?all back(?: to me)?|read (?:the )?whole (?:thing|document)(?: back)?(?: to me)?|read everything(?: back)?(?: to me)?", {"edit": "read", "what": "all"}),
     (r"read (?:that|it|this) back(?: to me)?|read back", {"edit": "read", "what": "last"}),

@@ -12,9 +12,9 @@
   #editor { max-width: 780px; margin: 0 auto; padding: 14vh 40px 60vh; min-height: 100%;
             box-sizing: border-box; outline: none; white-space: pre-wrap; word-wrap: break-word;
             caret-color: #e0e0e0; }
-  body.blank #editor::before { content: "Press Listen (⌘L) and start speaking. For a command, say “Check” first, like “Check, new paragraph.”"; opacity: .35; }
+  body.blank #editor::before { content: "Press ⌘L and start speaking. For a command, say “Check” first, like “Check, new paragraph.”"; opacity: .35; }
   body.blank.listening #editor::before { content: "I'm listening :)"; }
-  body.blank.nodoc #editor::before { content: "No document is open. Press Listen (⌘L), then say “Check, list documents” to choose one, or “Check, new document” to start one."; }
+  body.blank.nodoc #editor::before { content: "No document is open. Press ⌘L, then say “Check, list documents” to choose one, or “Check, new document” to start one."; }
   body.blank.nodoc.listening #editor::before { content: "Speakeasy is listening. Say “Check, list documents” to choose a document, or “Check, new document” to start one."; }
   .interim { opacity: .4; }
   ::selection { background: #e6e6e6; color: #fff; }   /* WebKit draws it see-through: a mid grey on black */
@@ -23,11 +23,6 @@
          justify-content: center; padding: 12px; font: 13px -apple-system, sans-serif; color: #888;
          background: linear-gradient(transparent, #0d0d0d 40%); opacity: 0; transition: opacity .4s; }
   #bar.show { opacity: 1; }
-  #bar button, #bar select { font: inherit; color: #aaa; background: #0d0d0d; border: 1px solid #333;
-         border-radius: 6px; padding: 4px 10px; cursor: pointer; }
-  #bar select { max-width: 220px; }
-  #level { width: 70px; height: 4px; border-radius: 2px; background: #222; overflow: hidden; }
-  #level div { height: 100%; width: 0; background: #999; transition: width .08s; }
   #rec { position: fixed; top: 18px; right: 22px; width: 10px; height: 10px; border-radius: 50%;
          background: #e33; display: none; box-shadow: 0 0 8px #e33; }
   #rec.on { display: block; }
@@ -101,11 +96,11 @@
   <h3>Documents</h3>
   <p>list documents · new document <i>(name optional)</i> · open document <i>name</i> · close document</p>
   <h3>Writing</h3>
-  <p>new paragraph · new line</p>
+  <p>new paragraph · new line · go to top · go to end</p>
   <h3>Punctuation</h3>
   <p>period · comma · question mark · exclamation point · colon · semicolon · dash · open quote · close quote</p>
   <h3>Fixing</h3>
-  <p>scratch that · capitalize that · all caps that · lowercase that</p>
+  <p>scratch that · delete last paragraph · capitalize that · all caps that · lowercase that</p>
   <h3>Reading back</h3>
   <p>read that back · read it all back <i>(Esc stops)</i></p>
   <h3>Listening</h3>
@@ -126,12 +121,7 @@
 </div></div>
 <div id="lockmsg"><span id="locktext"></span><button id="takeover">Use this window instead</button></div>
 <div id="bar">
-  <button id="toggle">Listen (⌘L)</button>
-  <button id="docsbtn">Documents</button>
-  <button id="copyall">Copy all</button>
-  <button id="full">Full screen</button>
-  <select id="mic" title="Microphone"></select>
-  <div id="level"><div></div></div>
+  <select id="mic" title="Microphone" hidden></select>   <!-- chosen in Speech > Microphone -->
   <span id="status">loading…</span>
 </div>
 
@@ -141,9 +131,7 @@ const editor = document.getElementById("editor");
 const scroller = document.getElementById("scroller");
 const bar = document.getElementById("bar");
 const recDot = document.getElementById("rec");
-const toggleBtn = document.getElementById("toggle");
 const statusEl = document.getElementById("status");
-const levelEl = document.querySelector("#level div");
 
 /* ---------- showing that it hears you, and that it's working on it ---------- */
 const waveBars = [...document.querySelectorAll("#wave span")];
@@ -182,8 +170,10 @@ function showBar(ms = 2500) {
   bar.classList.add("show"); clearTimeout(barTimer);
   barTimer = setTimeout(() => bar.classList.remove("show"), ms);
 }
-document.addEventListener("mousemove", () => showBar());
-function status(t, ms) { statusEl.textContent = t; if (ms) showBar(ms); }
+// Routine notes ("saved", "opened Panda") are kept out of sight; only warnings show at the
+// bottom: something failed or was refused, and your words may not have been kept.
+function status(t, ms) { statusEl.textContent = t; }
+function warn(t, ms) { statusEl.textContent = t; showBar(ms || 5000); }
 
 /* ---------- document text, saving and loading ----------
    Every save carries the version this window loaded. The server refuses a save from a
@@ -215,7 +205,7 @@ async function doSave() {
     if (r.status === 409) { lock("conflict", j.kept); return; }
     version = j.version; savedText = text;
     status("saved · " + words(text) + " words");
-  } catch (e) { status("NOT SAVED — server not reachable", 8000); }
+  } catch (e) { warn("NOT SAVED — server not reachable", 8000); }
 }
 editor.addEventListener("input", scheduleSave);
 window.addEventListener("beforeunload", () => {
@@ -307,13 +297,13 @@ async function leaveCurrent() {          // save what's here before showing some
 async function openDoc(name) {
   if (!await leaveCurrent()) return false;
   const { ok, j } = await post("/load", { name });
-  if (!ok) { status(j.error, 5000); return false; }
+  if (!ok) { warn(j.error, 5000); return false; }
   show(j); status("opened " + j.name, 3000); backupSoon(); return true;
 }
 async function newDoc(name) {
   if (!await leaveCurrent()) return;
   const { ok, j } = await post("/new", { name });
-  if (!ok) { status(j.error, 5000); return; }
+  if (!ok) { warn(j.error, 5000); return; }
   show(j); status(j.existed ? j.name + " already exists, so it's open now" : "new document: " + j.name, 4000);
 }
 function renameDoc(to) {
@@ -322,7 +312,7 @@ function renameDoc(to) {
   saveChain = saveChain.then(doSave, doSave).then(async () => {
     if (locked) return;
     const { ok, j } = await post("/rename", { name: docName, to });
-    if (!ok) { status(j.error, 5000); return; }
+    if (!ok) { warn(j.error, 5000); return; }
     docName = j.name; version = j.version; nameEl.textContent = j.name;
     document.title = j.name + " · Speakeasy";
     status("renamed to " + j.name, 3000);
@@ -341,7 +331,7 @@ function docAction(fn) {
       if (recording) await stop();
       await fn();
       if (wasRecording && live) await start();
-    } catch (e) { status("couldn't switch: " + e.message, 6000); }
+    } catch (e) { warn("couldn't switch: " + e.message, 6000); }
     busy = false;
   });
   return actionQueue;
@@ -442,15 +432,14 @@ function pickHeard(text) {
   });
 }
 docsEl.onclick = (e) => { if (e.target === docsEl) hideDocs(); };
-document.getElementById("docsbtn").onmousedown = (e) => e.preventDefault();
-document.getElementById("docsbtn").onclick = () => { if (live) showDocs(); };
+function openDocuments() { if (live) showDocs(); }      // File > List Documents… (⌘O)
 document.getElementById("newdoc").onclick = () => {
   const n = docInput.value.trim();   // blank: the server names it document_01, document_02, ...
   hideDocs(); docAction(() => newDoc(n));
 };
 document.getElementById("closedoc").onclick = () => { hideDocs(); docAction(closeDoc); };
 document.getElementById("renamedoc").onclick = () => {
-  if (!docName) { status("no document is open to rename", 4000); return; }
+  if (!docName) { warn("no document is open to rename", 4000); return; }
   const n = docInput.value.trim(); if (!n) { docInput.focus(); return; }
   hideDocs(); renameDoc(n);
 };
@@ -504,6 +493,7 @@ function keepInsertPoint() {
    Each one acts where you're dictating. "Scratch that" undoes the last thing added or
    changed while dictating, one step at a time. */
 let undoStack = [], lastPhrase = null, lowerNext = false;
+let following = true;
 function prevText() {                     // the text just before the dictation point
   let n = interim.previousSibling;
   while (n && n.nodeType === 3 && !n.textContent) n = n.previousSibling;
@@ -541,10 +531,53 @@ function runEdit(e) {
         changeText(lastPhrase, e.how === "upper" ? o.toUpperCase() : e.how === "lower" ? o.toLowerCase()
                                 : o.replace(/(^|[\s"(—-])([a-z])/g, (m, a, b) => a + b.toUpperCase()));
       } break;
+    case "goto": goTo(e.where); break;
+    case "delpara": deleteLastParagraph(); break;
     case "stop": setTimeout(() => { if (recording && !busy) toggle(); }, 0); break;
     case "read": readBack(e.what); break;
   }
   scheduleSave();
+}
+
+// "Check, go to top" / "Check, go to end": dictation carries on from there.
+// "Scratch that" puts it back where it was.
+function goTo(where) {
+  const mark = document.createTextNode(""); interim.before(mark);
+  if (where === "start") editor.prepend(interim); else editor.append(interim);
+  undoStack.push(() => { mark.before(interim); mark.remove(); });
+  lastNode = null; lastPhrase = null; lowerNext = false;
+  interim.scrollIntoView({ block: "center", behavior: "smooth" });
+  status(where === "start" ? "at the top of the document" : "at the end of the document", 2500);
+}
+
+// "Check, delete last paragraph": the paragraph just before where you're dictating, or the one
+// before that if you've just started a new one. "Scratch that" (or ⌘Z) brings it back.
+function deleteLastParagraph() {
+  const parts = [];                       // the text before the dictation point, piece by piece
+  const walk = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    if (n === interim) break;
+    if (interim.contains(n)) continue;
+    if (n.nodeType === 3) parts.push([n, n.textContent]);
+    else if (n.nodeName === "BR") parts.push([n, "\n"]);
+  }
+  const all = parts.map(p => p[1]).join("");
+  const end = all.replace(/\s+$/, "").length;
+  if (!end) { status("nothing to delete", 2000); return; }
+  const start = all.lastIndexOf("\n", end - 1) + 1;
+  const r = document.createRange(); let at = 0;
+  for (const [n, t] of parts) {
+    if (start <= at + t.length) {
+      if (n.nodeType === 3) r.setStart(n, start - at); else if (start === at) r.setStartBefore(n); else r.setStartAfter(n);
+      break;
+    }
+    at += t.length;
+  }
+  r.setEndBefore(interim);
+  const gone = r.extractContents();
+  undoStack.push(() => interim.before(gone));
+  lastNode = prevText(); lastPhrase = null; lowerNext = false;
+  status("deleted the last paragraph · “Check, scratch that” brings it back", 4000);
 }
 
 /* ---------- read back: the Mac's voice reads the last paragraph, or everything ----------
@@ -602,27 +635,29 @@ function applyMeeting(r) {
   }
   interim.textContent = r.interim ? (lastWho === "me" ? " " : "\n\nME: ") + r.interim : "";
   const box = interim.getBoundingClientRect();
-  if (box.bottom > innerHeight * 0.7) scroller.scrollBy({ top: box.bottom - innerHeight * 0.55, behavior: "smooth" });
+  if (following && box.bottom > innerHeight * 0.7) scroller.scrollBy({ top: box.bottom - innerHeight * 0.55, behavior: "smooth" });
 }
 async function showMeetingStatus() {
   const st = await tapper.postMessage("status");
   status(!st.hearing.length ? "multiple speakers · waiting for Zoom, Teams or a browser to play sound"
          : st.ready ? "multiple speakers · hearing " + st.hearing.join(", ")
-         : "multiple speakers · getting ready to hear " + st.hearing.join(", ") + "…");
+         : "multiple speakers · getting ready to hear " + st.hearing.join(", ") + "…", 4000);
 }
 async function toggleMulti() {
   if (busy) return;
-  if (!tapper) { status("Listening to multiple speakers needs the Speakeasy app.", 4000); return; }
-  if (recording && !meeting) { status("Stop listening first (⌘L), then press ⇧⌘L.", 4000); return; }
-  if (!recording && !docName) { status("Open a document first, under Documents.", 4000); return; }
+  if (!tapper) { warn("Listening to multiple speakers needs the Speakeasy app.", 4000); return; }
+  if (recording && !meeting) { warn("Stop listening first (⌘L), then press ⇧⌘L.", 4000); return; }
+  if (!recording && !docName) { warn("Open a document first: File > List Documents… (⌘O).", 4000); return; }
   busy = true;
   try { recording ? await stop() : await start(true); }
-  catch (e) { status("multiple speakers: " + e.message, 8000); if (recording) await stop().catch(() => {}); else if (interim) endInsert(); }
+  catch (e) { warn("multiple speakers: " + e.message, 8000); if (recording) await stop().catch(() => {}); else if (interim) endInsert(); }
   busy = false;
 }
 
 function applyResult(r) {
   keepInsertPoint();
+  const was = interim ? interim.getBoundingClientRect() : null;
+  following = !!was && was.top < innerHeight && was.bottom > 0;   // the dictation point is on screen
   setWorking(recording && (!!r.hearing || heardSpeech));   // speech still on its way to words
   if (meeting) return applyMeeting(r);
   if (r.command) runVoiceCommand(r.command);
@@ -635,7 +670,7 @@ function applyResult(r) {
   if (!interim) {
     if (recording && !docName && r.final.length > insertedLen) {
       insertedLen = r.final.length;
-      status("No document is open, so that wasn't kept. Say “Check, list documents” or “Check, new document”.", 6000);
+      warn("No document is open, so that wasn't kept. Say “Check, list documents” or “Check, new document”.", 6000);
     }
     return;
   }
@@ -648,15 +683,22 @@ function applyResult(r) {
     if (lowerNext && !/^\s*I\b/.test(add)) add = add.replace(/^(\s*)(\p{Lu})(?=\p{Ll})/u, (m, a, b) => a + b.toLowerCase());
     lowerNext = false;
     const n = lastNode = lastPhrase = document.createTextNode(add);
-    interim.before(n); undoStack.push(() => n.remove());
+    interim.before(n);
+    const next = interim.nextSibling;
+    let gap = null;
+    if (next && next.nodeType === 3 && /^[\p{L}\p{N}"(]/u.test(next.textContent)) {
+      gap = document.createTextNode(" "); interim.after(gap);
+    }
+    undoStack.push(() => { n.remove(); if (gap) gap.remove(); });
     scheduleSave();
   }
   for (const e of r.edits || []) runEdit(e);
   const pre = (insertedLen || (textBefore(interim) && !/\s$/.test(textBefore(interim)))) ? " " : "";
   interim.textContent = r.interim ? pre + r.interim : "";
-  // keep the words being spoken in view
+  // keep the words being spoken in view, unless you've scrolled away to read something:
+  // then stay put, and follow again once the dictation point is back on screen
   const box = interim.getBoundingClientRect();
-  if (box.bottom > innerHeight * 0.7) scroller.scrollBy({ top: box.bottom - innerHeight * 0.55, behavior: "smooth" });
+  if (following && box.bottom > innerHeight * 0.7) scroller.scrollBy({ top: box.bottom - innerHeight * 0.55, behavior: "smooth" });
   if (r.ms && recording) status("listening · " + r.ms + " ms");
 }
 function endInsert() {
@@ -686,6 +728,17 @@ async function listMics() {
 }
 micSel.onchange = () => localStorage.setItem("mic", micSel.value);
 listMics();
+// Speech > Microphone in the app: the list, and a choice from it (used from the next phrase on)
+async function micChoices() {
+  await listMics();
+  return [...micSel.options].map(o => ({ id: o.value, label: o.textContent, on: o.value === micSel.value }));
+}
+async function pickMic(id) {
+  micSel.value = id; localStorage.setItem("mic", id);
+  const label = micSel.selectedOptions[0]?.textContent || "microphone";
+  if (recording && !meeting && !busy) { await toggle(); await toggle(); }   // switch now, not next time
+  status("microphone: " + label, 3000);
+}
 
 let carry = new Float32Array(0);
 function toSR(input, rate) {
@@ -720,7 +773,6 @@ async function start(asMeeting = false) {
     pending.push(c); pendingLen += c.length;
     let sum = 0; for (let i = 0; i < c.length; i++) sum += c[i] * c[i];
     const rms = Math.sqrt(sum / Math.max(1, c.length));
-    levelEl.style.width = Math.min(100, rms * 600) + "%";
     meterFrame(rms);
   };
   const mute = ctx.createGain(); mute.gain.value = 0;
@@ -734,7 +786,7 @@ async function start(asMeeting = false) {
     meetingWrite((context.trim() ? "\n\n" : "") + "MULTIPLE SPEAKERS · " + when);
   }
   await fetch("/start", { method: "POST", body: JSON.stringify({ context, meeting }) });
-  recording = true; recDot.classList.add("on"); toggleBtn.textContent = "Stop (⌘L)";
+  recording = true; recDot.classList.add("on");
   document.body.classList.add("listening");
   if (meeting) {
     const r = await tapper.postMessage("start");
@@ -758,17 +810,17 @@ async function sendLoop() {
       heardSpeech = false; askedAt = performance.now();
       const r = await fetch("/chunk", { method: "POST", body: takePending().buffer });
       j = await r.json();
-    } catch (e) { status("server not reachable", 8000); }
+    } catch (e) { warn("server not reachable", 8000); }
     askedAt = 0;
     // a problem on the page is not the server's: say which, so it can be found
-    if (j) try { applyResult(j); } catch (e) { status("page error: " + e.message, 8000); console.error(e); }
+    if (j) try { applyResult(j); } catch (e) { warn("page error: " + e.message, 8000); console.error(e); }
   }
   loopRunning = false;
 }
 async function stop() {
-  recording = false; recDot.classList.remove("on"); toggleBtn.textContent = "Listen (⌘L)";
+  recording = false; recDot.classList.remove("on");
   document.body.classList.remove("listening");
-  levelEl.style.width = "0"; setWorking(false); askedAt = 0;
+  setWorking(false); askedAt = 0;
   waveLevels.fill(0); drawWave();
   stream?.getTracks().forEach(t => t.stop()); await ctx?.close();
   while (loopRunning) await new Promise(r => setTimeout(r, 30));
@@ -784,35 +836,16 @@ let busy = false;
 async function toggle() {
   if (busy || (!recording && !live)) return; busy = true;
   try { recording ? await stop() : await start(); }
-  catch (e) { status("mic error: " + e.message, 8000); if (interim) endInsert(); }
+  catch (e) { warn("mic error: " + e.message, 8000); if (interim) endInsert(); }
   busy = false;
 }
-toggleBtn.onclick = toggle;
-toggleBtn.onmousedown = (e) => e.preventDefault();  // keep the cursor where it is in the text
-
-const copyBtn = document.getElementById("copyall");
-copyBtn.onmousedown = (e) => e.preventDefault();
-copyBtn.onclick = async () => {
-  if (!docName) { status("no document is open", 3000); return; }
-  const text = docText();
-  await navigator.clipboard.writeText(text);
-  status("copied all of " + docName + " · " + words(text) + " words", 2500);
-};
-
-// Full screen. Esc is left to the browser, so it leaves full screen as usual.
-const fullBtn = document.getElementById("full");
-const windowCtl = window.webkit?.messageHandlers?.window;   // the Speakeasy app fills the screen
-function windowFilled(on) { fullBtn.textContent = on ? "Exit full screen" : "Full screen"; }
-fullBtn.onmousedown = (e) => e.preventDefault();
-fullBtn.onclick = async () => {
-  if (windowCtl) { windowFilled((await windowCtl.postMessage("fill")).filled); return; }
-  if (document.fullscreenElement) await document.exitFullscreen();
-  else await document.documentElement.requestFullscreen();
-};
-if (windowCtl) windowCtl.postMessage("state").then(r => windowFilled(r.filled));
-document.addEventListener("fullscreenchange", () => {
-  fullBtn.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
-});
+// Edit > Copy All (⌥⌘C): the app copies the text this returns, then shows the note
+function textToCopy() {
+  if (!docName) { warn("no document is open", 3000); return null; }
+  return docText();
+}
+function copiedAll(text) { status("copied all of " + docName + " · " + words(text) + " words", 2500); }
+function windowFilled(on) {}     // the app reports filling the screen (View > Full Screen); nothing to update
 
 // ⌘L starts and stops listening; ⇧⌘L listens to multiple speakers (both sides of a call).
 document.addEventListener("keydown", (e) => {

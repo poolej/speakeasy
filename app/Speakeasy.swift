@@ -224,7 +224,31 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         if UserDefaults.standard.string(forKey: "voice") == "system" { return nil }
         return goodVoices().first
     }
+    // Speech > Microphone: the page knows the microphones (by its own ids), so the list is
+    // fetched as the Speech menu opens, ready by the time the submenu is shown
+    var mics: [[String: Any]] = []
+    func menuWillOpen(_ menu: NSMenu) {
+        guard menu.title == "Speech" else { return }
+        web.callAsyncJavaScript("return await micChoices()", arguments: [:], in: nil, in: .page) { [weak self] r in
+            if case .success(let v) = r, let list = v as? [[String: Any]] { self?.mics = list }
+        }
+    }
+    func micMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+        if mics.isEmpty { let i = NSMenuItem(title: "Listen once (⌘L) to see them", action: nil, keyEquivalent: ""); i.isEnabled = false; menu.addItem(i) }
+        for m in mics {
+            let i = NSMenuItem(title: m["label"] as? String ?? "Microphone", action: #selector(pickMic(_:)), keyEquivalent: "")
+            i.representedObject = m["id"]; i.target = self; i.state = (m["on"] as? Bool ?? false) ? .on : .off
+            menu.addItem(i)
+        }
+    }
+    @objc func pickMic(_ i: NSMenuItem) {
+        guard let id = i.representedObject as? String else { return }
+        web.callAsyncJavaScript("await pickMic(id)", arguments: ["id": id], in: nil, in: .page) { _ in }
+    }
     func menuNeedsUpdate(_ menu: NSMenu) {         // the Voice submenu, rebuilt each time it opens
+        if menu.title == "Microphone" { micMenu(menu); return }
+        guard menu.title == "Voice" else { return }
         menu.removeAllItems()
         let current = readingVoice()?.identifier ?? "system"
         let sys = NSMenuItem(title: "System Voice", action: #selector(pickVoice(_:)), keyEquivalent: "")
@@ -253,6 +277,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     @objc func readAll() { web.evaluateJavaScript("readBack('all')") }
     @objc func stopReading() { synth.stopSpeaking(at: .immediate) }
     @objc func voiceCommands() { web.evaluateJavaScript("showCommands()") }
+    @objc func listen() { web.evaluateJavaScript("toggle()") }
+    @objc func newDocument() { web.evaluateJavaScript("newDoc('')") }
+    @objc func openDocuments() { web.evaluateJavaScript("openDocuments()") }
+    @objc func copyAll() {
+        web.evaluateJavaScript("textToCopy()") { [weak self] r, _ in
+            guard let text = r as? String else { return }
+            NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
+            self?.web.evaluateJavaScript("copiedAll(textToCopy())")
+        }
+    }
     @objc func multi() { web.evaluateJavaScript("toggleMulti()") }
 
     // MARK: filling the screen without macOS full screen
@@ -300,11 +334,15 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
             item("Hide Speakeasy", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), .separator(),
             item("Quit Speakeasy", #selector(NSApplication.terminate(_:)), "q")])
-        menu("File", [item("Show Documents in Finder", #selector(showDrafts), mine: true), .separator(), item("Close", #selector(NSWindow.performClose(_:)), "w")])
+        menu("File", [item("New Document", #selector(newDocument), "n", mine: true),
+                      item("List Documents…", #selector(openDocuments), "o", mine: true), .separator(),
+                      item("Show Documents in Finder", #selector(showDrafts), mine: true), .separator(),
+                      item("Close", #selector(NSWindow.performClose(_:)), "w")])
         menu("Edit", [
             item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
             item("Cut", #selector(NSText.cut(_:)), "x"), item("Copy", #selector(NSText.copy(_:)), "c"),
-            item("Paste", #selector(NSText.paste(_:)), "v"), item("Select All", #selector(NSText.selectAll(_:)), "a"), .separator(),
+            item("Paste", #selector(NSText.paste(_:)), "v"), item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            item("Copy All", #selector(copyAll), "c", [.command, .option], mine: true), .separator(),
             item("Corrections…", #selector(editCorrections), mine: true)])
         menu("View", [
             item("Actual Size", #selector(actualSize), "0", mine: true), item("Zoom In", #selector(bigger), "=", mine: true),
@@ -312,12 +350,17 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
             item("Full Screen", #selector(fillScreen(_:)), "f", [.command, .control], mine: true)])
         let voice = NSMenuItem(title: "Voice", action: nil, keyEquivalent: ""); let voices = NSMenu(title: "Voice")
         voices.delegate = self; voice.submenu = voices
+        let mic = NSMenuItem(title: "Microphone", action: nil, keyEquivalent: ""); let micList = NSMenu(title: "Microphone")
+        micList.delegate = self; mic.submenu = micList
         menu("Speech", [
+            // no key equivalents for listening: the page handles ⌘L and ⇧⌘L itself, and both would toggle twice
+            item("Start or Stop Listening (⌘L)", #selector(listen), mine: true), mic, .separator(),
             item("Read Back Paragraph", #selector(readLast), "r", mine: true),
             item("Read Back Everything", #selector(readAll), "r", [.command, .shift], mine: true),
             item("Stop Reading", #selector(stopReading), ".", mine: true), .separator(), voice, .separator(),
             // no key equivalent here: the page handles ⇧⌘L itself, and both would toggle it twice
             item("Listen to Multiple Speakers (⇧⌘L)", #selector(multi), mine: true)])
+        bar.items.last?.submenu?.delegate = self      // fetches the microphones as it opens
         menu("Window", [item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Zoom", #selector(NSWindow.performZoom(_:)))])
         NSApp.windowsMenu = bar.items.last?.submenu
         menu("Help", [item("Voice Commands", #selector(voiceCommands), mine: true)])

@@ -36,11 +36,14 @@ when you quit. Quitting or closing the window saves first.
 
 - Speakeasy starts listening as soon as it opens. Command-L stops and starts it again. A red dot in the top right means it's listening.
 - Grey text is Whisper's working guess; it turns solid when you pause.
-- Move the mouse to show the controls at the bottom: Listen, Documents, Copy all, Full screen,
-  and the microphone menu.
+- Everything else is in the menu bar: File has New Document (⌘N) and List Documents… (⌘O),
+  Edit has Copy All (⌥⌘C), View has Full Screen, Speech has listening, the microphone to use
+  and read back, and Help
+  has the list of voice commands. Short notes ("opened Panda", "saved") show at the bottom for
+  a moment.
 
-Documents: each one is a plain text file in Documents/Speakeasy. Use the Documents button to open,
-start, rename or close one. You can also say these, each as a sentence on its own with a pause
+Documents: each one is a plain text file in Documents/Speakeasy. Use File > List Documents… (⌘O) to
+open, start, rename or close one. You can also say these, each as a sentence on its own with a pause
 after it. Like every command, they start with "Check":
 
 - "Check, list documents" (or "Check, open document") shows the list; then say a name or click
@@ -64,6 +67,8 @@ use?"), or choose Help > Voice Commands.
   mark replaces whatever punctuation was at the end of the last words
 - "open quote", "close quote"
 - "scratch that": undoes the last thing added or changed, one step at a time
+- "go to top", "go to end": dictation carries on from the start or the end of the document
+- "delete last paragraph": the paragraph you were just dictating ("scratch that" brings it back)
 - "capitalize that", "all caps that", "lowercase that": the last thing said
 - "read that back to me": reads the last paragraph aloud; "read it all back": the whole document
 - "stop": stops listening
