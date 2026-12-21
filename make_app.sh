@@ -22,7 +22,7 @@ if ! xcrun --find swiftc >/dev/null 2>&1; then echo "Apple's command line tools 
 
 NEW="$(mktemp -d)/Speakeasy.app"
 mkdir -p "$NEW/Contents/MacOS" "$NEW/Contents/Resources"
-xcrun swiftc -O -swift-version 5 -target arm64-apple-macos14.0 -o "$NEW/Contents/MacOS/Speakeasy" "$DIR/app/Speakeasy.swift"
+xcrun swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos14.0 -o "$NEW/Contents/MacOS/Speakeasy" "$DIR/app/Speakeasy.swift" "$DIR/app/MeetingTap.swift"
 # macOS 26 rounds the corners of icons itself; earlier versions need them already rounded
 ICON=icon.icns; [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ] || ICON=icon_macos15.icns
 cp "$DIR/app/$ICON" "$NEW/Contents/Resources/icon.icns"
@@ -38,6 +38,7 @@ set_key CFBundleShortVersionString 2.0
 set_key CFBundleVersion 2
 set_key LSMinimumSystemVersion 14.0
 set_key NSMicrophoneUsageDescription "Speakeasy turns what you say into text. Your voice stays on this Mac."
+set_key NSAudioCaptureUsageDescription "In meeting mode, Speakeasy turns what the other people in your meeting say into text. Nothing is recorded or sent anywhere."
 set_key LDPython "$PY"
 set_key LDProject "$DIR"
 plutil -insert NSHighResolutionCapable -bool YES "$PLIST"

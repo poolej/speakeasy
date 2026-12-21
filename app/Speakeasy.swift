@@ -6,7 +6,7 @@ import WebKit
 
 func setting(_ key: String) -> String? { Bundle.main.object(forInfoDictionaryKey: key) as? String }
 
-final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate {
+final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
     let port = setting("LDPort") ?? "8765"
     lazy var home = URL(string: "http://127.0.0.1:\(port)/")!
     var window: NSWindow!
@@ -15,6 +15,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     var serverStarted = Date()
     var pageShown = false, quitting = false
     var titleWatch: NSKeyValueObservation?
+    var meeting: AnyObject?          // a MeetingTap while meeting mode is on
 
     /// The project folder: where the app was built, or the folder the app is in now.
     lazy var project: URL? = {
@@ -30,6 +31,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true     // the page's Full screen button
         config.mediaTypesRequiringUserActionForPlayback = []
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "meeting")
         web = WKWebView(frame: .zero, configuration: config)
         web.uiDelegate = self
         web.navigationDelegate = self
@@ -156,6 +158,24 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     }
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) { if pageShown { w.load(URLRequest(url: home)) } }
 
+    // MARK: meeting mode: the page asks, the tap listens to the meeting app
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard #available(macOS 14.2, *) else { return replyHandler(["error": "Meeting mode needs macOS 14.2 or later."], nil) }
+        switch m.body as? String {
+        case "start":
+            let tap = MeetingTap(server: home); tap.start(); meeting = tap
+            replyHandler(["ok": true], nil)
+        case "status":
+            let tap = meeting as? MeetingTap
+            replyHandler(["hearing": tap?.hearing ?? [], "ready": tap?.ready ?? false, "level": Double(tap?.level ?? 0)], nil)
+        case "stop":
+            guard let tap = meeting as? MeetingTap else { return replyHandler(["ok": true], nil) }
+            meeting = nil
+            tap.stop { replyHandler(["ok": true], nil) }
+        default: replyHandler(nil, "unknown")
+        }
+    }
+
     // MARK: menus
     @objc func bigger() { web.pageZoom = min(3, web.pageZoom * 1.1) }
     @objc func smaller() { web.pageZoom = max(0.5, web.pageZoom / 1.1) }
@@ -187,8 +207,13 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     }
 }
 
-let app = NSApplication.shared
-let delegate = App()
-app.delegate = delegate
-app.setActivationPolicy(.regular)
-app.run()
+@main
+enum Main {
+    static let delegate = App()
+    static func main() {
+        let app = NSApplication.shared
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        app.run()
+    }
+}

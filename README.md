@@ -47,6 +47,28 @@ after it:
 - "New document Salamander" starts a new one.
 - "Close document" saves and closes the one that's open.
 
+## Meetings
+
+Click Meeting (in the bar at the bottom) during a Zoom, Teams or browser meeting, and Speakeasy
+writes down both sides, like a script:
+
+    MEETING · Mon, Dec 21 at 2:00 PM
+
+    ME: Thanks for joining. Did you get the draft?
+
+    THEM: I did, last night.
+
+ME is your microphone. THEM is what the meeting app plays, which Speakeasy hears directly from
+macOS, so it works with headphones too. Nothing is recorded: the sound is turned into text and
+thrown away. The first time, macOS asks to let Speakeasy record audio from other apps: allow it.
+It takes a few seconds to start; the status line says when it's hearing the meeting. Click End
+meeting when you're done. Voice commands are off during a meeting.
+
+Let the other people know you're taking automatic notes. In some places, a transcript of a
+conversation needs everyone's consent.
+
+Meeting mode needs macOS 14.2 or later.
+
 ## Your writing is safe
 
 - Saves happen as you write. A save from an out-of-date window is refused, and its text is kept in

@@ -81,6 +81,7 @@
 <div id="lockmsg"><span id="locktext"></span><button id="takeover">Use this window instead</button></div>
 <div id="bar">
   <button id="toggle">Talk (⌘L)</button>
+  <button id="meet" title="Write down both sides of a meeting: you, and the people in Zoom, Teams or a browser">Meeting</button>
   <button id="docsbtn">Documents</button>
   <button id="copyall">Copy all</button>
   <button id="full">Full screen</button>
@@ -403,7 +404,45 @@ function beginInsert() {
   insertedLen = 0; lastNode = null;
   return textBefore(interim).slice(-300);
 }
+/* ---------- meeting mode: both sides, as labeled lines ----------
+   Your microphone is ME; what the meeting app plays (heard by the Mac app, not the
+   microphone) is THEM. Like dictation, nothing is recorded: only the text is kept. */
+const meetBtn = document.getElementById("meet");
+const tapper = window.webkit?.messageHandlers?.meeting;   // only in the Speakeasy app
+if (!tapper) meetBtn.style.display = "none";
+let meeting = false, lastWho = null, meetPoll = null;
+function meetingWrite(text) {
+  lastNode = document.createTextNode(text); interim.before(lastNode); scheduleSave();
+}
+function applyMeeting(r) {
+  if (!interim) return;
+  for (const l of r.lines || []) {
+    meetingWrite(l.who === lastWho ? " " + l.text : "\n\n" + (l.who === "me" ? "ME" : "THEM") + ": " + l.text);
+    lastWho = l.who;
+  }
+  interim.textContent = r.interim ? (lastWho === "me" ? " " : "\n\nME: ") + r.interim : "";
+  const box = interim.getBoundingClientRect();
+  if (box.bottom > innerHeight * 0.7) scroller.scrollBy({ top: box.bottom - innerHeight * 0.55, behavior: "smooth" });
+}
+async function showMeetingStatus() {
+  const st = await tapper.postMessage("status");
+  status(!st.hearing.length ? "meeting · waiting for Zoom, Teams or a browser to play sound"
+         : st.ready ? "meeting · hearing " + st.hearing.join(", ")
+         : "meeting · getting ready to hear " + st.hearing.join(", ") + "…");
+}
+meetBtn.onmousedown = (e) => e.preventDefault();
+meetBtn.onclick = async () => {
+  if (busy) return;
+  if (recording && !meeting) { status("Stop talking first (⌘L), then start the meeting.", 4000); return; }
+  if (!recording && !docName) { status("Open a document first, under Documents.", 4000); return; }
+  busy = true;
+  try { recording ? await stop() : await start(true); }
+  catch (e) { status("meeting error: " + e.message, 8000); if (interim) endInsert(); }
+  busy = false;
+};
+
 function applyResult(r) {
+  if (meeting) return applyMeeting(r);
   if (r.command) runVoiceCommand(r.command);
   if (picking) {                     // choosing a document: what you say is a name, not text
     const said = r.final.slice(insertedLen); insertedLen = r.final.length;
@@ -480,7 +519,7 @@ const workletSrc = `class Tap extends AudioWorkletProcessor {
   process(i) { const c = i[0][0]; if (c) this.port.postMessage(c.slice(0)); return true; } }
 registerProcessor("tap", Tap);`;
 
-async function start() {
+async function start(asMeeting = false) {
   const audio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
   if (micSel.value) audio.deviceId = { exact: micSel.value };
   stream = await navigator.mediaDevices.getUserMedia({ audio });
@@ -500,9 +539,19 @@ async function start() {
 
   insertedLen = 0;
   const context = docName ? beginInsert() : "";   // nothing open: listen for commands only
-  await fetch("/start", { method: "POST", body: JSON.stringify({ context }) });
+  meeting = asMeeting; lastWho = null;
+  if (meeting) {
+    const when = new Date().toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    meetingWrite((context.trim() ? "\n\n" : "") + "MEETING · " + when);
+  }
+  await fetch("/start", { method: "POST", body: JSON.stringify({ context, meeting }) });
   recording = true; recDot.classList.add("on"); toggleBtn.textContent = "Stop (⌘L)";
-  status("listening · " + stream.getAudioTracks()[0].label, 2500);
+  if (meeting) {
+    const r = await tapper.postMessage("start");
+    if (r.error) throw new Error(r.error);
+    meetBtn.textContent = "End meeting"; showMeetingStatus();
+    meetPoll = setInterval(showMeetingStatus, 1000);
+  } else status("listening · " + stream.getAudioTracks()[0].label, 2500);
   if (!loopRunning) sendLoop();
 }
 function takePending() {
@@ -528,8 +577,10 @@ async function stop() {
   while (loopRunning) await new Promise(r => setTimeout(r, 30));
   if (pendingLen) applyResult(await (await fetch("/chunk", { method: "POST", body: takePending().buffer })).json());
   status("finishing…");
+  if (meeting) { clearInterval(meetPoll); await tapper.postMessage("stop"); }   // the other side's last words first
   applyResult(await (await fetch("/stop", { method: "POST" })).json());
   endInsert();
+  if (meeting) { meeting = false; meetBtn.textContent = "Meeting"; status("meeting written down", 3000); }
 }
 
 let busy = false;

@@ -91,8 +91,13 @@ class Session:
         return (PUNCT_HINT + " " + text[-300:]).strip()
 
 
-S = Session()
+S = Session()      # your microphone
+T = Session()      # meeting mode: what the meeting app plays (sent by the Mac app)
 MODEL_LOCK = threading.Lock()
+# Meeting mode: each finished phrase from either side becomes a labeled line. Audio is never
+# kept; only the text is.
+MEETING = {"on": False, "lines": []}
+MEETING_LOCK = threading.Lock()
 
 
 def frame_rms(audio):
@@ -138,9 +143,22 @@ def transcribe(audio, prompt):
             continue
         parts.append(seg["text"].strip())
     text = " ".join(p for p in parts if p).strip()
-    if text.lower() in HALLUCINATIONS:
+    if text.lower() in HALLUCINATIONS or echoes_prompt(text, prompt):
         return ""
     return text
+
+
+def echoes_prompt(text, prompt):
+    """On noise, Whisper sometimes just repeats the text it was given as a hint."""
+    norm = lambda t: re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+    t, p = norm(text), norm(prompt or "")
+    if not t:
+        return False
+    if len(t) >= 12 and t in p:
+        return True
+    # or a stuck loop: the same few words over and over
+    w = t.split()
+    return len(w) >= 12 and len(set(w)) <= len(w) // 4
 
 
 COMMAND = re.compile(r"^(new|open) document(?: called| named)?[ ,:]+(.+)$", re.I)
@@ -162,39 +180,47 @@ def as_command(text):
     return {"action": m.group(1).lower(), "name": name} if name else None
 
 
-def finalize_locked():
-    text = transcribe(S.buf, S.context())
-    cmd = as_command(text) if text else None
+def finalize_locked(sess=S):
+    text = transcribe(sess.buf, sess.context())
+    # voice commands are off in a meeting: other people's words must never run one
+    cmd = as_command(text) if text and not MEETING["on"] else None
     if cmd:
-        S.command = cmd
+        sess.command = cmd
     elif text:
-        S.finals.append(text)
-    S.buf = np.zeros(0, dtype=np.float32)
-    S.interim = ""
+        sess.finals.append(text)
+        if MEETING["on"]:
+            with MEETING_LOCK:
+                MEETING["lines"].append({"who": "them" if sess is T else "me", "text": text})
+    sess.buf = np.zeros(0, dtype=np.float32)
+    sess.interim = ""
 
 
-def handle_chunk(samples):
+def handle_chunk(samples, sess=S):
     t0 = time.time()
-    with S.lock:
-        S.buf = np.concatenate([S.buf, samples])
-        dur = len(S.buf) / SR
-        if not has_speech(S.buf):
+    with sess.lock:
+        sess.buf = np.concatenate([sess.buf, samples])
+        dur = len(sess.buf) / SR
+        if not has_speech(sess.buf):
             # nothing said yet: keep only a short lead-in so the phrase start isn't clipped
-            S.buf = S.buf[-int(0.5 * SR):]
-            S.interim = ""
-        elif trailing_silence(S.buf) >= SILENCE_TO_FINALIZE or dur >= MAX_PHRASE:
-            finalize_locked()
-        else:
-            S.interim = transcribe(S.buf, S.context())
-        return state(t0)
+            sess.buf = sess.buf[-int(0.5 * SR):]
+            sess.interim = ""
+        elif trailing_silence(sess.buf) >= SILENCE_TO_FINALIZE or dur >= MAX_PHRASE:
+            finalize_locked(sess)
+        elif sess is S:
+            # the other side gets no grey working guess: it would halve the speed of yours
+            sess.interim = transcribe(sess.buf, sess.context())
+        return state(t0) if sess is S else {"ok": True}
 
 
 def state(t0=None):
     cmd, S.command = S.command, None   # hand a voice command to the page once
+    with MEETING_LOCK:                 # and each meeting line once
+        lines, MEETING["lines"] = MEETING["lines"], []
     return {
         "final": " ".join(S.finals),
         "interim": S.interim,
         "command": cmd,
+        "lines": lines,
         "ms": int((time.time() - t0) * 1000) if t0 else 0,
     }
 
@@ -228,11 +254,17 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/chunk":
             samples = np.frombuffer(data, dtype="<f4").astype(np.float32)
             self._json(handle_chunk(samples))
+        elif self.path == "/chunk/them":
+            samples = np.frombuffer(data, dtype="<f4").astype(np.float32)
+            self._json(handle_chunk(samples, T) if MEETING["on"] else {"ok": False})
         elif self.path == "/start":
             body = json.loads(data or b"{}")
-            with S.lock:
-                S.reset()
-                S.doc_context = body.get("context", "")[-300:]
+            meeting = bool(body.get("meeting"))
+            with S.lock, T.lock:
+                S.reset(); T.reset()
+                S.doc_context = T.doc_context = body.get("context", "")[-300:]
+                with MEETING_LOCK:
+                    MEETING.update(on=meeting, lines=[])
                 self._json(state())
         elif self.path == "/save":
             body = json.loads(data)
@@ -265,9 +297,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"docs": list_docs(), "folder": str(DRAFTS)})
         elif self.path == "/stop":
             t0 = time.time()
-            with S.lock:
-                finalize_locked()
-                self._json(state(t0))
+            with S.lock, T.lock:
+                finalize_locked(S)
+                if MEETING["on"]:
+                    finalize_locked(T)
+                r = state(t0)
+                MEETING["on"] = False
+                self._json(r)
         elif self.path == "/clear":
             with S.lock:
                 S.reset()
