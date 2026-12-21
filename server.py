@@ -67,7 +67,7 @@ SAVE_LOCK = threading.Lock()
 # normally a Google Drive folder, which the Google Drive app then uploads. The choice is kept
 # in settings.json next to this file and never leaves this Mac.
 SETTINGS = HERE / "settings.json"
-BACKUP_EVERY = 3 * 60       # check for changed documents this often (seconds)
+BACKUP_EVERY = 5 * 60       # copy changed documents to the backup folder this often (seconds)
 BACKUP_SUBFOLDER = "Speakeasy"
 BACKUP_LOCK = threading.Lock()
 BACKUP_STATE = {"last": None, "error": None}

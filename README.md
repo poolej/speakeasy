@@ -60,5 +60,11 @@ after it:
 Install Google Drive for desktop and sign in to the Google account you want to use. In
 Speakeasy, open Documents and click "Choose backup folder…", then pick that account's My Drive.
 A "Speakeasy" folder is made there with the latest copy of every document, plus a "daily"
-folder with one dated copy per day. Each Mac chooses its own folder, so each person backs up to
+folder with one dated copy per day. While Speakeasy is open, it copies changed documents there
+every 5 minutes, and Google Drive uploads them on its own.
+
+Offline, Google Drive keeps the copies on the Mac and uploads them once it's back online. If
+Google Drive isn't running or is signed out, the Documents panel shows that backup couldn't
+happen; your writing is still saved on the Mac, and backup catches up by itself once Google
+Drive is back. Each Mac chooses its own folder, so each person backs up to
 their own account. The choice is stored in settings.json, which stays on that Mac.
