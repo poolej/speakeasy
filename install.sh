@@ -30,6 +30,6 @@ echo "3 of 3  Building the app"
 OUT="$(bash make_app.sh)"
 APP="${OUT##*Built: }"
 echo
-echo "Done. Speakeasy is in $(dirname "$APP"), and your writing will be kept in $PWD/drafts"
+echo "Done. Speakeasy is in $(dirname "$APP"), and your writing will be kept in $HOME/Documents/Speakeasy"
 echo "To keep it in the Dock: right-click its Dock icon, then Options, then Keep in Dock."
 [ -n "$NO_REVEAL" ] || open "$APP"

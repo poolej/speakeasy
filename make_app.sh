@@ -38,7 +38,8 @@ set_key CFBundleShortVersionString 2.0
 set_key CFBundleVersion 2
 set_key LSMinimumSystemVersion 14.0
 set_key NSMicrophoneUsageDescription "Speakeasy turns what you say into text. Your voice stays on this Mac."
-set_key NSAudioCaptureUsageDescription "In meeting mode, Speakeasy turns what the other people in your meeting say into text. Nothing is recorded or sent anywhere."
+set_key NSAudioCaptureUsageDescription "To listen to multiple speakers, Speakeasy turns what the other people on your call say into text. Nothing is recorded or sent anywhere."
+set_key NSDocumentsFolderUsageDescription "Speakeasy keeps your writing in the Speakeasy folder in Documents."
 set_key LDPython "$PY"
 set_key LDProject "$DIR"
 plutil -insert NSHighResolutionCapable -bool YES "$PLIST"
@@ -48,4 +49,5 @@ codesign --force -s - "$NEW" 2>/dev/null
 rm -rf "$APP" "$DIR/Speakeasy.app"   # the second is where older versions put it
 mv "$NEW" "$APP"
 touch "$APP"
+mdimport "$APP" 2>/dev/null || true   # ask Spotlight to list it now, so it can be found by name
 echo "Built: $APP"

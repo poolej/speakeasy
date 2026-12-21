@@ -3,10 +3,11 @@
 // Built by make_app.sh, which records where Python and this project are in Info.plist.
 import Cocoa
 import WebKit
+import AVFoundation
 
 func setting(_ key: String) -> String? { Bundle.main.object(forInfoDictionaryKey: key) as? String }
 
-final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandlerWithReply, AVSpeechSynthesizerDelegate, NSMenuDelegate {
     let port = setting("LDPort") ?? "8765"
     lazy var home = URL(string: "http://127.0.0.1:\(port)/")!
     var window: NSWindow!
@@ -16,6 +17,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     var pageShown = false, quitting = false
     var titleWatch: NSKeyValueObservation?
     var meeting: AnyObject?          // a MeetingTap while meeting mode is on
+    let synth = AVSpeechSynthesizer()
+    var speakDone: ((Any?, String?) -> Void)?
+    var unfilled: NSRect?            // the window's size before it filled the screen
 
     /// The project folder: where the app was built, or the folder the app is in now.
     lazy var project: URL? = {
@@ -32,6 +36,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         config.preferences.isElementFullscreenEnabled = true     // the page's Full screen button
         config.mediaTypesRequiringUserActionForPlayback = []
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "meeting")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "speech")
+        config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "window")
+        synth.delegate = self
         web = WKWebView(frame: .zero, configuration: config)
         web.uiDelegate = self
         web.navigationDelegate = self
@@ -49,6 +56,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         window.isReleasedWhenClosed = false
         window.center()
         window.setFrameAutosaveName("main")
+        // open filling the screen, as Option-clicking the green button does (menu bar and Dock
+        // stay); the size it had before is what Full screen goes back to
+        if let screen = window.screen ?? NSScreen.main, window.frame != screen.visibleFrame {
+            unfilled = window.frame
+            window.setFrame(screen.visibleFrame, display: false)
+        }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         titleWatch = web.observe(\.title) { [weak self] v, _ in
@@ -160,7 +173,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
 
     // MARK: meeting mode: the page asks, the tap listens to the meeting app
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
-        guard #available(macOS 14.2, *) else { return replyHandler(["error": "Meeting mode needs macOS 14.2 or later."], nil) }
+        if m.name == "speech" { return speech(m.body as? [String: Any] ?? [:], replyHandler) }
+        if m.name == "window" {
+            if m.body as? String == "fill" { fillScreen(nil) }
+            return replyHandler(["filled": isFilled], nil)
+        }
+        guard #available(macOS 14.2, *) else { return replyHandler(["error": "Listening to multiple speakers needs macOS 14.2 or later."], nil) }
         switch m.body as? String {
         case "start":
             let tap = MeetingTap(server: home); tap.start(); meeting = tap
@@ -176,11 +194,101 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         }
     }
 
+    // MARK: read back, in the voice chosen in the Speech menu
+    func speech(_ body: [String: Any], _ reply: @escaping (Any?, String?) -> Void) {
+        if let text = body["say"] as? String {
+            finishSpeaking()
+            let u = AVSpeechUtterance(string: text)
+            u.voice = readingVoice()
+            speakDone = reply
+            synth.speak(u)
+        } else {
+            synth.stopSpeaking(at: .immediate)
+            finishSpeaking()
+            reply(["ok": true], nil)
+        }
+    }
+    func finishSpeaking() { speakDone?(["ok": true], nil); speakDone = nil }
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) { finishSpeaking() }
+    func speechSynthesizer(_ s: AVSpeechSynthesizer, didCancel u: AVSpeechUtterance) { finishSpeaking() }
+
+    /// English voices worth listening to: Premium first, then Enhanced (System Settings >
+    /// Accessibility > Read & Speak > System voice > Manage Voices adds more)
+    func goodVoices() -> [AVSpeechSynthesisVoice] {
+        let en = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix("en") }
+        return en.filter { $0.quality == .premium }.sorted { $0.name < $1.name }
+             + en.filter { $0.quality == .enhanced }.sorted { $0.name < $1.name }
+    }
+    func readingVoice() -> AVSpeechSynthesisVoice? {
+        if let id = UserDefaults.standard.string(forKey: "voice"), id != "system" { return AVSpeechSynthesisVoice(identifier: id) }
+        if UserDefaults.standard.string(forKey: "voice") == "system" { return nil }
+        return goodVoices().first
+    }
+    func menuNeedsUpdate(_ menu: NSMenu) {         // the Voice submenu, rebuilt each time it opens
+        menu.removeAllItems()
+        let current = readingVoice()?.identifier ?? "system"
+        let sys = NSMenuItem(title: "System Voice", action: #selector(pickVoice(_:)), keyEquivalent: "")
+        sys.representedObject = "system"; sys.target = self; sys.state = current == "system" ? .on : .off
+        menu.addItem(sys)
+        let voices = goodVoices()
+        if !voices.isEmpty { menu.addItem(.separator()) }
+        for v in voices {
+            let i = NSMenuItem(title: "\(v.name) (\(v.quality == .premium ? "Premium" : "Enhanced"))", action: #selector(pickVoice(_:)), keyEquivalent: "")
+            i.representedObject = v.identifier; i.target = self; i.state = v.identifier == current ? .on : .off
+            menu.addItem(i)
+        }
+        menu.addItem(.separator())
+        let more = NSMenuItem(title: "Get More Voices…", action: #selector(moreVoices), keyEquivalent: ""); more.target = self
+        menu.addItem(more)
+    }
+    @objc func pickVoice(_ i: NSMenuItem) {
+        UserDefaults.standard.set(i.representedObject as? String, forKey: "voice")
+        let u = AVSpeechUtterance(string: "This is how I'll read back your writing."); u.voice = readingVoice()
+        synth.stopSpeaking(at: .immediate); synth.speak(u)
+    }
+    @objc func moreVoices() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Accessibility-Settings.extension?SpokenContent")!)
+    }
+    @objc func readLast() { web.evaluateJavaScript("readBack('last')") }
+    @objc func readAll() { web.evaluateJavaScript("readBack('all')") }
+    @objc func stopReading() { synth.stopSpeaking(at: .immediate) }
+    @objc func voiceCommands() { web.evaluateJavaScript("showCommands()") }
+    @objc func multi() { web.evaluateJavaScript("toggleMulti()") }
+
+    // MARK: filling the screen without macOS full screen
+    var isFilled: Bool { window.frame == (window.screen ?? NSScreen.main)?.visibleFrame }
+    @objc func fillScreen(_ sender: Any?) {
+        guard let screen = window.screen ?? NSScreen.main else { return }
+        if isFilled {
+            let back = unfilled ?? NSRect(x: 0, y: 0, width: 1000, height: 720)
+            window.setFrame(back, display: true, animate: true)
+            if unfilled == nil { window.center() }
+            unfilled = nil
+        } else {
+            unfilled = window.frame
+            window.setFrame(screen.visibleFrame, display: true, animate: true)
+        }
+        web.evaluateJavaScript("windowFilled(\(isFilled))")
+    }
+    func windowDidResize(_ n: Notification) { web?.evaluateJavaScript("windowFilled(\(isFilled))") }
+
     // MARK: menus
     @objc func bigger() { web.pageZoom = min(3, web.pageZoom * 1.1) }
     @objc func smaller() { web.pageZoom = max(0.5, web.pageZoom / 1.1) }
     @objc func actualSize() { web.pageZoom = 1 }
-    @objc func showDrafts() { if let p = project { NSWorkspace.shared.open(p.appendingPathComponent("drafts")) } }
+    @objc func showDrafts() {
+        let docs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Speakeasy")
+        NSWorkspace.shared.open(docs)
+    }
+    /// The corrections list lives next to the program (the server makes it on first start).
+    @objc func editCorrections() {
+        guard let file = project?.appendingPathComponent("corrections.txt") else { return }
+        if !FileManager.default.fileExists(atPath: file.path) {
+            try? "# Speakeasy corrections: what Whisper writes -> what it should be. One per line.\n".write(to: file, atomically: true, encoding: .utf8)
+        }
+        let textEdit = URL(fileURLWithPath: "/System/Applications/TextEdit.app")
+        NSWorkspace.shared.open([file], withApplicationAt: textEdit, configuration: NSWorkspace.OpenConfiguration())
+    }
 
     func buildMenus() {
         let bar = NSMenu()
@@ -192,18 +300,29 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
             item("Hide Speakeasy", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), .separator(),
             item("Quit Speakeasy", #selector(NSApplication.terminate(_:)), "q")])
-        menu("File", [item("Show Drafts in Finder", #selector(showDrafts), mine: true), .separator(), item("Close", #selector(NSWindow.performClose(_:)), "w")])
+        menu("File", [item("Show Documents in Finder", #selector(showDrafts), mine: true), .separator(), item("Close", #selector(NSWindow.performClose(_:)), "w")])
         menu("Edit", [
             item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),
             item("Cut", #selector(NSText.cut(_:)), "x"), item("Copy", #selector(NSText.copy(_:)), "c"),
-            item("Paste", #selector(NSText.paste(_:)), "v"), item("Select All", #selector(NSText.selectAll(_:)), "a")])
+            item("Paste", #selector(NSText.paste(_:)), "v"), item("Select All", #selector(NSText.selectAll(_:)), "a"), .separator(),
+            item("Corrections…", #selector(editCorrections), mine: true)])
         menu("View", [
             item("Actual Size", #selector(actualSize), "0", mine: true), item("Zoom In", #selector(bigger), "=", mine: true),
             item("Zoom Out", #selector(smaller), "-", mine: true), .separator(),
-            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
+            item("Full Screen", #selector(fillScreen(_:)), "f", [.command, .control], mine: true)])
+        let voice = NSMenuItem(title: "Voice", action: nil, keyEquivalent: ""); let voices = NSMenu(title: "Voice")
+        voices.delegate = self; voice.submenu = voices
+        menu("Speech", [
+            item("Read Back Paragraph", #selector(readLast), "r", mine: true),
+            item("Read Back Everything", #selector(readAll), "r", [.command, .shift], mine: true),
+            item("Stop Reading", #selector(stopReading), ".", mine: true), .separator(), voice, .separator(),
+            // no key equivalent here: the page handles ⇧⌘L itself, and both would toggle it twice
+            item("Listen to Multiple Speakers (⇧⌘L)", #selector(multi), mine: true)])
         menu("Window", [item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Zoom", #selector(NSWindow.performZoom(_:)))])
-        NSApp.mainMenu = bar
         NSApp.windowsMenu = bar.items.last?.submenu
+        menu("Help", [item("Voice Commands", #selector(voiceCommands), mine: true)])
+        NSApp.helpMenu = bar.items.last?.submenu
+        NSApp.mainMenu = bar
     }
 }
 
@@ -211,6 +330,8 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
 enum Main {
     static let delegate = App()
     static func main() {
+        // macOS adds "Start Dictation…" to every Edit menu; it starts Apple's dictation, not ours
+        UserDefaults.standard.set(true, forKey: "NSDisabledDictationMenuItem")
         let app = NSApplication.shared
         app.delegate = delegate
         app.setActivationPolicy(.regular)

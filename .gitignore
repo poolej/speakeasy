@@ -1,6 +1,7 @@
 # your writing and this Mac's settings never go to GitHub
 drafts/
 settings.json
+corrections.txt
 *.tmp
 server.log
 Speakeasy.app/

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs or updates Speakeasy. Paste this line into Terminal:
 #   curl -fsSL https://raw.githubusercontent.com/poolej/speakeasy/main/get.sh | bash
-# It puts Speakeasy in ~/Speakeasy (your writing goes in its drafts folder) and the app in
+# It puts Speakeasy in ~/Speakeasy (your writing goes in Documents/Speakeasy) and the app in
 # Applications. Running it again updates Speakeasy and never touches your writing.
 set -e
 
@@ -39,7 +39,7 @@ main() {
       for i in $(seq 1 30); do pgrep -qx Speakeasy || break; sleep 1; done
       pgrep -qx Speakeasy && stop "Speakeasy is still open. Quit it, then paste the install line again."
     fi
-    git -C "$DEST" pull -q --ff-only || stop "Speakeasy couldn't be updated. Your writing is safe in $DEST/drafts."
+    git -C "$DEST" pull -q --ff-only || stop "Speakeasy couldn't be updated. Your writing is safe in $HOME/Documents/Speakeasy."
   elif [ -e "$DEST" ]; then
     stop "There's already a folder at $DEST that isn't Speakeasy. Move or rename it, then paste the install line again."
   else

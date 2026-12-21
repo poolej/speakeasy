@@ -16,6 +16,8 @@ import json
 import difflib
 import os
 import re
+import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -53,7 +55,9 @@ HALLUCINATIONS = {
 # A punctuated sentence in the prompt nudges Whisper to punctuate and capitalize.
 PUNCT_HINT = "Hello. This is a dictated draft of a book, written with full punctuation, capital letters, and quotation marks."
 
-DRAFTS = HERE / "drafts"         # every document is a .txt file in here
+# Every document is a .txt file in Documents/Speakeasy, where people expect to find them.
+DRAFTS = Path(os.environ.get("SPEAKEASY_DOCS") or Path.home() / "Documents" / "Speakeasy")
+OLD_DRAFTS = HERE / "drafts"     # where they were kept before
 BACKUPS = DRAFTS / "backups"
 STATE = DRAFTS / ".last_open"    # name of the document that was open last
 DEFAULT_DOC = "draft"
@@ -84,11 +88,13 @@ class Session:
         self.finals = []
         self.interim = ""
         self.command = None
+        self.edits = []
 
     def context(self):
         # the text just before the cursor, plus whatever was said so far this session
         text = (self.doc_context + " " + " ".join(self.finals)).strip()
-        return (PUNCT_HINT + " " + text[-300:]).strip()
+        # the right spellings go first, so the hint never ends with them (see echoes_prompt)
+        return (spelling_hint() + PUNCT_HINT + " " + text[-300:]).strip()
 
 
 S = Session()      # your microphone
@@ -143,9 +149,92 @@ def transcribe(audio, prompt):
             continue
         parts.append(seg["text"].strip())
     text = " ".join(p for p in parts if p).strip()
-    if text.lower() in HALLUCINATIONS or echoes_prompt(text, prompt):
+    if text.lower() in HALLUCINATIONS or only_filler(text) or from_hint(text) or echoes_prompt(text, prompt) or sound_label(text):
         return ""
+    return apply_corrections(text)
+
+
+# Words Whisper gets wrong, and what they should be: one per line, "Sarah -> Sara".
+# It's kept next to this program, not with the documents, and never goes to GitHub.
+CORRECTIONS = HERE / "corrections.txt"
+CORRECTIONS_START = """# Speakeasy corrections: what Whisper writes -> what it should be. One per line.
+# Whole words only; a capital at the start is kept. Lines starting with # are ignored.
+# Changes count from the next thing you say.
+"""
+_corrections = {"mtime": None, "list": []}
+
+
+def load_corrections():
+    """[(pattern, right), ...], read again whenever the file changes."""
+    try:
+        mtime = CORRECTIONS.stat().st_mtime
+    except OSError:
+        return []
+    if mtime != _corrections["mtime"]:
+        pairs = []
+        for line in CORRECTIONS.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "->" not in line:
+                continue
+            wrong, right = (part.strip() for part in line.split("->", 1))
+            if wrong and right:
+                pairs.append((wrong, right))
+        pairs.sort(key=lambda p: -len(p[0]))          # "mop mop" before "mop"
+        _corrections.update(mtime=mtime, list=[
+            (re.compile(r"(?<!\w)" + r"[\s-]*".join(map(re.escape, w.split())) + r"(?!\w)", re.I), r)
+            for w, r in pairs])
+    return _corrections["list"]
+
+
+def apply_corrections(text):
+    for pattern, right in load_corrections():
+        def fix(m, right=right):
+            said = m.group(0)
+            return right[0].upper() + right[1:] if said[:1].isupper() else right
+        text = pattern.sub(fix, text)
     return text
+
+
+def spelling_hint():
+    """The right spellings, so Whisper is likelier to get them right in the first place."""
+    words = list(dict.fromkeys(r for _, r in load_corrections()))
+    return ", ".join(words) + ". " if words else ""
+
+
+def _grams(words, n=4):
+    return {" ".join(words[i:i + n]) for i in range(len(words) - n + 1)}
+
+
+# Over noise, Whisper sometimes rewords the style hint: "...written with full punctuation,
+# capital letters, and letters." Four words in a row from it, taking in one of its unusual
+# words, means it's made up. ("draft of a book" alone is something a writer might say.)
+_HINT_WORDS = re.sub(r"[^a-z ]+", " ", PUNCT_HINT.lower()).split()
+HINT_GRAMS = {g for g in _grams(_HINT_WORDS)
+              if {"dictated", "punctuation", "capital", "quotation"} & set(g.split())}
+
+
+def from_hint(text):
+    return bool(_grams(re.sub(r"[^a-z ]+", " ", text.lower()).split()) & HINT_GRAMS)
+
+
+# What Whisper says over noise: "Thank you. Thank you. Bye." A phrase made only of these is dropped.
+FILLER = {"thank you", "thanks", "thank you very much", "thanks for watching", "bye", "bye bye", "byebye",
+          "goodbye", "you"}
+
+
+def only_filler(text):
+    parts = [re.sub(r"[^a-z ]+", "", p.lower()).strip() for p in re.split(r"[.!?,]+", text)]
+    parts = [p for p in parts if p]
+    return bool(parts) and all(p in FILLER for p in parts)
+
+
+def sound_label(text):
+    """Whisper names sounds instead of words: "BELL RINGS", "[Music]", "(applause)"."""
+    t = text.strip()
+    if re.fullmatch(r"[\[(*♪][^\])]*[\])*♪]?[.!]?", t):
+        return True
+    words = re.findall(r"[A-Za-z']+", t)
+    return 2 <= len(words) <= 4 and all(w.isupper() and len(w) >= 3 for w in words)
 
 
 def echoes_prompt(text, prompt):
@@ -156,6 +245,9 @@ def echoes_prompt(text, prompt):
         return False
     if len(t) >= 12 and t in p:
         return True
+    # a short one that's exactly the last words it was given
+    if len(t) >= 6 and p.endswith(t):
+        return True
     # or a stuck loop: the same few words over and over
     w = t.split()
     return len(w) >= 12 and len(set(w)) <= len(w) // 4
@@ -163,16 +255,42 @@ def echoes_prompt(text, prompt):
 
 COMMAND = re.compile(r"^(new|open) document(?: called| named)?[ ,:]+(.+)$", re.I)
 CLOSE = re.compile(r"^close (?:the |this |current |the current )?document$", re.I)
-LIST = re.compile(r"^(?:open|show)(?: a| the| my)? documents?$", re.I)
+LIST = re.compile(r"^(?:open|show|list)(?: a| the| my| all)? documents?$", re.I)
+# "Check, list commands": show every command. Several ways of asking.
+HELP = re.compile(r"^(?:(?:list|show)(?: me)?(?: (?:all|the|my))*(?: voice)? commands"
+                  r"|help|what can i say"
+                  r"|what (?:are|is) the(?: voice)? commands?(?: (?:i|that i) can (?:use|say))?"
+                  r"|what commands can i (?:use|say))$", re.I)
+HELP_CLOSE = re.compile(r"^(?:cancel|close(?: the)?(?: commands| list)?|hide(?: the)? commands)$", re.I)
+NEW_BARE = re.compile(r"^(?:start |make |create )?(?:a )?new document$", re.I)
+
+
+def next_default_name():
+    """document_01, document_02, ...: the first one not already taken."""
+    taken = {n.lower() for n in doc_names()}
+    n = 1
+    while f"document_{n:02d}" in taken:
+        n += 1
+    return f"document_{n:02d}"
 
 
 def as_command(text):
-    """'New document Salamander.' or 'Open document Panda.' as a phrase of its own."""
-    text = text.strip().strip(".!?,;: ").strip()
+    """'Check, new document Salamander.' or 'Check, open document Panda.' as a phrase of its own.
+    Like every other command, it needs the trigger word first."""
+    lead = re.match(r"\s*" + re.escape(trigger_word()) + r"\b[\s.,!?:;]*", text, re.I)
+    if not lead:
+        return None
+    text = text[lead.end():].strip().strip(".!?,;: ").strip()
     if CLOSE.match(text):
         return {"action": "close", "name": None}
     if LIST.match(text):
         return {"action": "list", "name": None}
+    if HELP.match(text):
+        return {"action": "help", "name": None}
+    if HELP_CLOSE.match(text):
+        return {"action": "unhelp", "name": None}
+    if NEW_BARE.match(text):
+        return {"action": "new", "name": next_default_name()}
     m = COMMAND.match(text)
     if not m:
         return None
@@ -180,10 +298,61 @@ def as_command(text):
     return {"action": m.group(1).lower(), "name": name} if name else None
 
 
+# Editing commands start with the trigger word, as a sentence of their own: "Check, comma."
+# A phrase may end with one or more ("...last night. Check, new paragraph.").
+DEFAULT_TRIGGER = "check"
+EDITS = [
+    (r"new paragraph|next paragraph", {"edit": "paragraph"}),
+    (r"new line|next line|line break", {"edit": "line"}),
+    (r"period|full stop", {"edit": "punct", "mark": "."}),
+    (r"comma", {"edit": "punct", "mark": ","}),
+    (r"question mark", {"edit": "punct", "mark": "?"}),
+    (r"exclamation (?:point|mark)", {"edit": "punct", "mark": "!"}),
+    (r"semi ?colon", {"edit": "punct", "mark": ";"}),
+    (r"colon", {"edit": "punct", "mark": ":"}),
+    (r"dash", {"edit": "punct", "mark": " —"}),
+    (r"(?:open|begin|start) quotes?|quote", {"edit": "openquote"}),
+    (r"(?:close|end) quotes?|unquote", {"edit": "closequote"}),
+    (r"scratch that|delete that|undo that|undo", {"edit": "scratch"}),
+    (r"(?:capitalize|caps|cap) that", {"edit": "case", "how": "title"}),
+    (r"(?:all caps|upper ?case) that", {"edit": "case", "how": "upper"}),
+    (r"(?:lower ?case|no caps) that", {"edit": "case", "how": "lower"}),
+    (r"stop listening|stop dictating|stop", {"edit": "stop"}),
+    (r"read (?:it )?all back(?: to me)?|read (?:the )?whole (?:thing|document)(?: back)?(?: to me)?|read everything(?: back)?(?: to me)?", {"edit": "read", "what": "all"}),
+    (r"read (?:that|it|this) back(?: to me)?|read back", {"edit": "read", "what": "last"}),
+]
+
+
+def trigger_word():
+    return (load_settings().get("trigger") or DEFAULT_TRIGGER).strip().lower()
+
+
+def split_edits(text):
+    """'I went home. Check, comma.' -> ('I went home.', [comma]). Only a trigger that starts
+    the phrase or a sentence counts, followed by nothing but a known command."""
+    word = re.escape(trigger_word())
+    edits = []
+    while True:
+        starts = [m.start() for m in re.finditer(r"(?:^|(?<=[.!?]))\s*" + word + r"\b", text, re.I)]
+        if not starts:
+            return text, edits
+        cut = starts[-1]                        # the last trigger that starts a sentence
+        said = re.sub(r"[^a-z ]+", " ", text[cut:].lower())
+        said = " ".join(said.split()[1:])       # what follows the trigger word
+        hit = next((e for pat, e in EDITS if re.fullmatch(pat, said)), None)
+        if not hit:
+            return text, edits
+        edits.insert(0, dict(hit))
+        text = text[:cut].strip()
+
+
 def finalize_locked(sess=S):
     text = transcribe(sess.buf, sess.context())
     # voice commands are off in a meeting: other people's words must never run one
     cmd = as_command(text) if text and not MEETING["on"] else None
+    if text and not cmd and not MEETING["on"] and sess is S:
+        text, edits = split_edits(text)
+        sess.edits += edits
     if cmd:
         sess.command = cmd
     elif text:
@@ -214,12 +383,15 @@ def handle_chunk(samples, sess=S):
 
 def state(t0=None):
     cmd, S.command = S.command, None   # hand a voice command to the page once
+    edits, S.edits = S.edits, []
     with MEETING_LOCK:                 # and each meeting line once
         lines, MEETING["lines"] = MEETING["lines"], []
     return {
         "final": " ".join(S.finals),
         "interim": S.interim,
+        "hearing": has_speech(S.buf),   # speech heard that isn't words yet: still working on it
         "command": cmd,
+        "edits": edits,
         "lines": lines,
         "ms": int((time.time() - t0) * 1000) if t0 else 0,
     }
@@ -367,7 +539,7 @@ def version_of(text):
 
 
 def remember_open(name):
-    DRAFTS.mkdir(exist_ok=True)
+    DRAFTS.mkdir(parents=True, exist_ok=True)
     STATE.write_text(name, encoding="utf-8")
 
 
@@ -410,6 +582,8 @@ def load_doc(name=None):
 
 def new_doc(name):
     with SAVE_LOCK:
+        if not (name or "").strip():
+            name = next_default_name()   # no name given: document_01, document_02, ...
         name = clean_name(name)
         if not name:
             return {"error": "A document needs a name with at least one letter or number."}, 400
@@ -418,7 +592,7 @@ def new_doc(name):
             # never replace a document: opening a name that's taken opens that document
             remember_open(existing)
             return {**doc_info(existing), "existed": True}, 200
-        DRAFTS.mkdir(exist_ok=True)
+        DRAFTS.mkdir(parents=True, exist_ok=True)
         doc_path(name).write_text("", encoding="utf-8")
         remember_open(name)
         return doc_info(name), 200
@@ -499,7 +673,7 @@ def prune_snapshots(name):
 
 
 def write_doc(name, text):
-    DRAFTS.mkdir(exist_ok=True)
+    DRAFTS.mkdir(parents=True, exist_ok=True)
     tmp = doc_path(name).with_suffix(".tmp")
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(doc_path(name))  # atomic: a crash mid-save can't leave a half-written file
@@ -630,10 +804,53 @@ def backup_loop():
         run_backup()
 
 
+def back_up_and_exit(signum, frame):
+    """The app stops the server when it quits (after the page has saved): back up first,
+    so the latest writing reaches the backup folder without waiting for the next launch."""
+    try:
+        run_backup()
+    finally:
+        os._exit(0)
+
+
+def move_into(src, dest):
+    """Move what's in src into dest, never replacing anything already there."""
+    dest.mkdir(parents=True, exist_ok=True)
+    for item in src.iterdir():
+        target = dest / item.name
+        if item.name == ".DS_Store":
+            continue
+        if not target.exists():
+            shutil.move(str(item), str(target))
+        elif item.is_dir() and target.is_dir():
+            move_into(item, target)
+    if [p.name for p in src.iterdir()] == [".DS_Store"]:
+        (src / ".DS_Store").unlink()  # Finder's hidden view settings, nothing of yours
+    try:
+        src.rmdir()                  # only if it's empty now; anything left stays put
+    except OSError:
+        pass
+
+
+def move_old_documents():
+    """Documents used to live in the drafts folder next to the program. Move them to
+    Documents/Speakeasy once, so they're all in the place people look."""
+    if OLD_DRAFTS.is_dir() and OLD_DRAFTS.resolve() != DRAFTS.resolve():
+        had = any(p.name != ".DS_Store" for p in OLD_DRAFTS.iterdir())
+        move_into(OLD_DRAFTS, DRAFTS)
+        if had:
+            print(f"Documents moved to {DRAFTS}", flush=True)
+
+
 if __name__ == "__main__":
+    move_old_documents()
+    if not CORRECTIONS.exists():
+        CORRECTIONS.write_text(CORRECTIONS_START, encoding="utf-8")
     backup_docs()
     run_backup()
     threading.Thread(target=backup_loop, daemon=True).start()
+    signal.signal(signal.SIGTERM, back_up_and_exit)
+    signal.signal(signal.SIGINT, back_up_and_exit)
     if FIRST_RUN:
         print("First run: downloading Whisper large-v3-turbo (about 1.6 GB, one time only)...", flush=True)
     print("Loading Whisper large-v3-turbo (local)...", flush=True)

@@ -12,10 +12,12 @@
   #editor { max-width: 780px; margin: 0 auto; padding: 14vh 40px 60vh; min-height: 100%;
             box-sizing: border-box; outline: none; white-space: pre-wrap; word-wrap: break-word;
             caret-color: #e0e0e0; }
-  #editor:empty::before { content: "Click here and start typing, or press ⌘L and talk."; opacity: .35; }
-  body.nodoc #editor:empty::before { content: "No document is open. Choose one under Documents, or press ⌘L and say “open document” and a name."; }
+  body.blank #editor::before { content: "Press Listen (⌘L) and start speaking. For a command, say “Check” first, like “Check, new paragraph.”"; opacity: .35; }
+  body.blank.listening #editor::before { content: "I'm listening :)"; }
+  body.blank.nodoc #editor::before { content: "No document is open. Press Listen (⌘L), then say “Check, list documents” to choose one, or “Check, new document” to start one."; }
+  body.blank.nodoc.listening #editor::before { content: "Speakeasy is listening. Say “Check, list documents” to choose a document, or “Check, new document” to start one."; }
   .interim { opacity: .4; }
-  ::selection { background: #3a3a3a; color: #eee; }
+  ::selection { background: #e6e6e6; color: #fff; }   /* WebKit draws it see-through: a mid grey on black */
 
   #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 14px; align-items: center;
          justify-content: center; padding: 12px; font: 13px -apple-system, sans-serif; color: #888;
@@ -29,6 +31,15 @@
   #rec { position: fixed; top: 18px; right: 22px; width: 10px; height: 10px; border-radius: 50%;
          background: #e33; display: none; box-shadow: 0 0 8px #e33; }
   #rec.on { display: block; }
+  /* a small live sound meter next to the red dot, so you can see it hears you */
+  #wave { position: fixed; top: 14px; right: 40px; height: 18px; display: none; gap: 2px;
+          align-items: center; pointer-events: none; }
+  body.listening #wave { display: flex; }
+  #wave span { width: 3px; height: 2px; border-radius: 2px; background: #8a8a8a; transition: height .08s; }
+  /* heard you, words on the way: pulsing dots where they'll appear */
+  .interim.working::after { content: "•••"; letter-spacing: 3px; margin-left: 4px;
+                            animation: working 1.2s ease-in-out infinite; }
+  @keyframes working { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
   #lockmsg { position: fixed; top: 0; left: 0; right: 0; display: none; padding: 14px 24px;
              font: 14px/1.5 -apple-system, sans-serif; color: #ddd; background: #3a1d1d;
              border-bottom: 1px solid #6a2c2c; text-align: center; z-index: 10; }
@@ -37,14 +48,28 @@
   body.locked #lockmsg { display: block; }
   #docname { position: fixed; top: 16px; left: 22px; font: 13px -apple-system, sans-serif;
              color: #666; letter-spacing: .02em; }
+  /* the list of voice commands ("Check, list commands" or Help > Voice Commands) */
+  #cmds { position: fixed; inset: 0; display: none; align-items: flex-start; justify-content: center;
+          padding-top: 8vh; background: rgba(0,0,0,.6); z-index: 21;
+          font: 14px/1.45 -apple-system, sans-serif; color: #bbb; }
+  #cmds.show { display: flex; }
+  #cmds .panel { width: 620px; max-width: calc(100vw - 48px); max-height: 80vh; overflow-y: auto;
+                 box-sizing: border-box; background: #161616; border: 1px solid #2e2e2e;
+                 border-radius: 10px; padding: 18px 22px; }
+  #cmds .lead { color: #ddd; margin: 0 0 12px; }
+  #cmds h3 { font-size: 12px; font-weight: 600; color: #888; text-transform: uppercase;
+             letter-spacing: .06em; margin: 14px 0 4px; }
+  #cmds p { margin: 0; }
+  #cmds i { color: #777; }
+  #cmds .foot { color: #666; font-size: 12px; margin-top: 14px; }
   #docs { position: fixed; inset: 0; display: none; align-items: flex-start; justify-content: center;
           padding-top: 12vh; background: rgba(0,0,0,.6); z-index: 20;
           font: 14px/1.4 -apple-system, sans-serif; color: #bbb; }
   #docs.show { display: flex; }
-  #docs .panel { width: 440px; max-height: 70vh; display: flex; flex-direction: column; gap: 10px;
+  #docs .panel { width: 600px; max-width: calc(100vw - 48px); box-sizing: border-box; max-height: 70vh; display: flex; flex-direction: column; gap: 10px;
                  background: #161616; border: 1px solid #2e2e2e; border-radius: 10px; padding: 16px; }
-  #docs .row { display: flex; gap: 8px; }
-  #docs input { flex: 1; font: inherit; color: #ddd; background: #0d0d0d; border: 1px solid #333;
+  #docs .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  #docs input { flex: 1; min-width: 160px; font: inherit; color: #ddd; background: #0d0d0d; border: 1px solid #333;
                 border-radius: 6px; padding: 5px 8px; outline: none; }
   #docs button { font: inherit; color: #aaa; background: #0d0d0d; border: 1px solid #333;
                  border-radius: 6px; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
@@ -69,9 +94,30 @@
 <body>
 <div id="scroller"><div id="editor" contenteditable="plaintext-only" spellcheck="false"></div></div>
 <div id="rec" title="Listening"></div>
+<div id="wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
 <div id="docname"></div>
+<div id="cmds"><div class="panel">
+  <p class="lead">Say “Check” first, then the command, like “Check, new paragraph.”</p>
+  <h3>Documents</h3>
+  <p>list documents · new document <i>(name optional)</i> · open document <i>name</i> · close document</p>
+  <h3>Writing</h3>
+  <p>new paragraph · new line</p>
+  <h3>Punctuation</h3>
+  <p>period · comma · question mark · exclamation point · colon · semicolon · dash · open quote · close quote</p>
+  <h3>Fixing</h3>
+  <p>scratch that · capitalize that · all caps that · lowercase that</p>
+  <h3>Reading back</h3>
+  <p>read that back · read it all back <i>(Esc stops)</i></p>
+  <h3>Listening</h3>
+  <p>stop · ⌘L starts and stops listening · ⇧⌘L listens to multiple speakers</p>
+  <h3>Corrections</h3>
+  <p>Edit &gt; Corrections… fixes words Whisper keeps getting wrong</p>
+  <h3>This list</h3>
+  <p>list commands · cancel</p>
+  <p class="foot">Esc, a click outside, or “Check, cancel” closes this. It keeps listening while it's open.</p>
+</div></div>
 <div id="docs"><div class="panel">
-  <div class="row"><input id="docinput" placeholder="Document name" spellcheck="false">
+  <div class="row"><input id="docinput" placeholder="Name (or leave blank)" spellcheck="false">
     <button id="newdoc">New</button><button id="renamedoc">Rename this one</button><button id="closedoc">Close this one</button></div>
   <div id="dochint">Say a name, or click one. Say “cancel” to go back. <span class="heard"></span></div>
   <div id="doclist"></div>
@@ -80,8 +126,7 @@
 </div></div>
 <div id="lockmsg"><span id="locktext"></span><button id="takeover">Use this window instead</button></div>
 <div id="bar">
-  <button id="toggle">Talk (⌘L)</button>
-  <button id="meet" title="Write down both sides of a meeting: you, and the people in Zoom, Teams or a browser">Meeting</button>
+  <button id="toggle">Listen (⌘L)</button>
   <button id="docsbtn">Documents</button>
   <button id="copyall">Copy all</button>
   <button id="full">Full screen</button>
@@ -99,6 +144,33 @@ const recDot = document.getElementById("rec");
 const toggleBtn = document.getElementById("toggle");
 const statusEl = document.getElementById("status");
 const levelEl = document.querySelector("#level div");
+
+/* ---------- showing that it hears you, and that it's working on it ---------- */
+const waveBars = [...document.querySelectorAll("#wave span")];
+const waveLevels = waveBars.map(() => 0);
+let wavePeak = 0, wavePushed = 0, waveQueued = false;
+function drawWave() {
+  waveQueued = false;
+  waveBars.forEach((b, i) => b.style.height = Math.max(2, Math.min(18, waveLevels[i] * 18)) + "px");
+}
+function meterFrame(rms) {          // called for every bit of sound from the mic
+  wavePeak = Math.max(wavePeak, rms);
+  const now = performance.now();
+  if (now - wavePushed > 70) {      // one new bar about every 70 ms, scrolling left
+    waveLevels.shift(); waveLevels.push(Math.min(1, wavePeak * 10));
+    wavePeak = 0; wavePushed = now;
+    if (!waveQueued) { waveQueued = true; requestAnimationFrame(drawWave); }
+  }
+  if (rms > 0.012) { heardSpeech = true; if (!working) setWorking(true); }   // the server's speech level
+}
+let heardSpeech = false, working = false, askedAt = 0;
+function setWorking(on) { working = on; if (interim) interim.classList.toggle("working", on); }
+// a slow Mac: say so, rather than seem to ignore you
+setInterval(() => {
+  // listening to multiple speakers, Whisper does both sides and lags as a matter of course:
+  // update the note, but don't pop the bar up over the call's text every few seconds
+  if (recording && askedAt && performance.now() - askedAt > 5000) status("still working: the Mac is busy…", meeting ? 0 : 1500);
+}, 1000);
 const micSel = document.getElementById("mic");
 
 let ctx, stream, recording = false, pending = [], pendingLen = 0, loopRunning = false;
@@ -192,11 +264,18 @@ async function claim() {
   chan.removeEventListener("message", onMsg);
 }
 
+// The hint shows while the page has no words on it. (Not :empty: while listening, the
+// editor holds an empty placeholder for the words being heard.)
+const markBlank = () => document.body.classList.toggle("blank", !editor.textContent.trim());
+new MutationObserver(markBlank).observe(editor, { childList: true, subtree: true, characterData: true });
+markBlank();
+
 (async () => {
   await claim();
   const r = await (await fetch("/load", { method: "POST", body: "{}" })).json();
   live = true; show(r);
   status(r.name ? r.name + " · " + r.path : "no document open", 4000);
+  toggle();                          // start listening right away: no need to press Listen first
 })();
 
 /* ---------- documents: one window, switch between named text files ---------- */
@@ -268,6 +347,8 @@ function docAction(fn) {
   return actionQueue;
 }
 function runVoiceCommand(c) {
+  if (c.action === "help") { showCommands(); return; }
+  if (c.action === "unhelp") { hideCommands(); if (docsEl.classList.contains("show")) hideDocs(); return; }
   if (c.action === "list") { startPicking(); return; }
   docAction(() => c.action === "new" ? newDoc(c.name) : c.action === "open" ? openDoc(c.name) : closeDoc());
 }
@@ -337,7 +418,7 @@ function hideDocs() {
   }
 }
 
-/* "Open document" on its own: show the list and listen for a name */
+/* "Check, open document" on its own: show the list and listen for a name */
 let picking = false;
 const heardEl = document.querySelector("#dochint .heard");
 async function startPicking() {
@@ -349,8 +430,8 @@ async function startPicking() {
 function pickHeard(text) {
   const said = text.trim().replace(/^[\s.,!?]+|[\s.,!?]+$/g, "");
   if (!said) return;
-  if (/^(cancel|never ?mind|go back|close( the)? list)$/i.test(said)) { hideDocs(); status("back to " + (docName || "no document"), 2500); return; }
-  const name = said.replace(/^(open )?(the )?(document )?(called |named )?/i, "");
+  if (/^(check\b[\s.,!?]*)?(cancel|never ?mind|go back|close( the)? list)$/i.test(said)) { hideDocs(); status("back to " + (docName || "no document"), 2500); return; }
+  const name = said.replace(/^(check\b[\s.,!?]*)?(open )?(the )?(document )?(called |named )?/i, "");
   docsEl.classList.remove("show", "picking"); picking = false;
   let opened = false;
   docAction(async () => { opened = await openDoc(name); }).then(async () => {
@@ -364,7 +445,7 @@ docsEl.onclick = (e) => { if (e.target === docsEl) hideDocs(); };
 document.getElementById("docsbtn").onmousedown = (e) => e.preventDefault();
 document.getElementById("docsbtn").onclick = () => { if (live) showDocs(); };
 document.getElementById("newdoc").onclick = () => {
-  const n = docInput.value.trim(); if (!n) { docInput.focus(); return; }
+  const n = docInput.value.trim();   // blank: the server names it document_01, document_02, ...
   hideDocs(); docAction(() => newDoc(n));
 };
 document.getElementById("closedoc").onclick = () => { hideDocs(); docAction(closeDoc); };
@@ -401,15 +482,114 @@ function beginInsert() {
   // dictated sentence show up highlighted. Drop the selection while dictating; the
   // caret goes back after the new text when dictation stops.
   sel.removeAllRanges();
-  insertedLen = 0; lastNode = null;
+  insertedLen = 0; lastNode = null; undoStack = []; lastPhrase = null; lowerNext = false;
   return textBefore(interim).slice(-300);
 }
-/* ---------- meeting mode: both sides, as labeled lines ----------
+
+// Select All + Delete while listening (or deleting across it) takes the dictation point out
+// of the page with the text, and new words would go nowhere. Put it back at the cursor.
+function keepInsertPoint() {
+  if (!interim || editor.contains(interim)) return;
+  const sel = getSelection();
+  let range;
+  if (sel.rangeCount && editor.contains(sel.getRangeAt(0).startContainer)) {
+    range = sel.getRangeAt(0); range.deleteContents(); range.collapse(true);
+  } else { placeCaretAtEnd(); range = sel.getRangeAt(0); }
+  range.insertNode(interim);
+  sel.removeAllRanges();
+  lastNode = null; lastPhrase = null; undoStack = [];   // what they pointed at is gone
+}
+
+/* ---------- voice commands: "Check, comma." (the trigger word is a server setting) ----------
+   Each one acts where you're dictating. "Scratch that" undoes the last thing added or
+   changed while dictating, one step at a time. */
+let undoStack = [], lastPhrase = null, lowerNext = false;
+function prevText() {                     // the text just before the dictation point
+  let n = interim.previousSibling;
+  while (n && n.nodeType === 3 && !n.textContent) n = n.previousSibling;
+  return n && n.nodeType === 3 ? n : null;
+}
+function insertEdit(text) {
+  const n = document.createTextNode(text); interim.before(n); lastNode = n;
+  undoStack.push(() => n.remove());
+}
+function changeText(n, text) {
+  const old = n.textContent; n.textContent = text; undoStack.push(() => { n.textContent = old; });
+}
+function runEdit(e) {
+  if (!interim) return;
+  const t = prevText();
+  switch (e.edit) {
+    case "paragraph": insertEdit("\n\n"); lowerNext = false; break;
+    case "line": insertEdit("\n"); lowerNext = false; break;
+    case "punct":
+      // the mark replaces whatever punctuation Whisper put at the end of the last words
+      if (t) changeText(t, t.textContent.replace(/\s+$/, "").replace(/[.,!?;:]+$/, "") + e.mark);
+      else insertEdit(e.mark.trim());
+      lowerNext = /[,;:—]/.test(e.mark); break;
+    case "openquote": {
+      const b = textBefore(interim); insertEdit(b && !/\s$/.test(b) ? ' "' : '"'); break; }
+    case "closequote":
+      if (t) changeText(t, t.textContent.replace(/\s+$/, "") + '"'); break;
+    case "scratch": {
+      const undo = undoStack.pop();
+      if (undo) { undo(); status("scratched", 2000); } else status("nothing to scratch", 2000);
+      lastNode = prevText(); lowerNext = false; break; }
+    case "case":
+      if (lastPhrase && lastPhrase.parentNode) {
+        const o = lastPhrase.textContent;
+        changeText(lastPhrase, e.how === "upper" ? o.toUpperCase() : e.how === "lower" ? o.toLowerCase()
+                                : o.replace(/(^|[\s"(—-])([a-z])/g, (m, a, b) => a + b.toUpperCase()));
+      } break;
+    case "stop": setTimeout(() => { if (recording && !busy) toggle(); }, 0); break;
+    case "read": readBack(e.what); break;
+  }
+  scheduleSave();
+}
+
+/* ---------- read back: the Mac's voice reads the last paragraph, or everything ----------
+   The microphone is ignored while it reads, so its voice isn't typed up. Esc stops it. */
+const speaker = window.webkit?.messageHandlers?.speech;   // the Speakeasy app's chosen voice
+let speaking = false, quietUntil = 0;
+function textToRead(what) {
+  if (what === "all") return docText();
+  const sel = getSelection();
+  const inEditor = sel.rangeCount && editor.contains(sel.anchorNode);
+  if (!interim && inEditor && !sel.isCollapsed) return sel.toString();
+  let before;
+  if (interim) before = textBefore(interim);
+  else if (inEditor) { const r = document.createRange(); r.setStart(editor, 0); r.setEnd(sel.anchorNode, sel.anchorOffset); before = r.toString(); }
+  else before = docText();
+  const paras = before.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
+  return paras.length ? paras[paras.length - 1] : "";
+}
+async function readBack(what) {
+  const text = textToRead(what).trim();
+  if (!text) { status("nothing to read back", 2500); return; }
+  if (speaking) await stopReading();
+  speaking = true; status("reading back · Esc stops", 4000);
+  try {
+    if (speaker) await speaker.postMessage({ say: text });
+    else await new Promise(res => { const u = new SpeechSynthesisUtterance(text); u.onend = u.onerror = res; speechSynthesis.speak(u); });
+  } finally { speaking = false; quietUntil = performance.now() + 600; }
+}
+async function stopReading() {
+  if (speaker) await speaker.postMessage({ stop: true }); else speechSynthesis.cancel();
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && speaking) { e.preventDefault(); stopReading(); }
+  else if (e.key === "Escape" && cmdsEl.classList.contains("show")) { e.preventDefault(); hideCommands(); }
+}, true);
+
+/* ---------- the list of voice commands ---------- */
+const cmdsEl = document.getElementById("cmds");
+function showCommands() { cmdsEl.classList.add("show"); }
+function hideCommands() { cmdsEl.classList.remove("show"); }
+cmdsEl.onclick = (e) => { if (e.target === cmdsEl) hideCommands(); };
+/* ---------- multiple speakers (⇧⌘L): both sides of a call, as labeled lines ----------
    Your microphone is ME; what the meeting app plays (heard by the Mac app, not the
    microphone) is THEM. Like dictation, nothing is recorded: only the text is kept. */
-const meetBtn = document.getElementById("meet");
 const tapper = window.webkit?.messageHandlers?.meeting;   // only in the Speakeasy app
-if (!tapper) meetBtn.style.display = "none";
 let meeting = false, lastWho = null, meetPoll = null;
 function meetingWrite(text) {
   lastNode = document.createTextNode(text); interim.before(lastNode); scheduleSave();
@@ -426,22 +606,24 @@ function applyMeeting(r) {
 }
 async function showMeetingStatus() {
   const st = await tapper.postMessage("status");
-  status(!st.hearing.length ? "meeting · waiting for Zoom, Teams or a browser to play sound"
-         : st.ready ? "meeting · hearing " + st.hearing.join(", ")
-         : "meeting · getting ready to hear " + st.hearing.join(", ") + "…");
+  status(!st.hearing.length ? "multiple speakers · waiting for Zoom, Teams or a browser to play sound"
+         : st.ready ? "multiple speakers · hearing " + st.hearing.join(", ")
+         : "multiple speakers · getting ready to hear " + st.hearing.join(", ") + "…");
 }
-meetBtn.onmousedown = (e) => e.preventDefault();
-meetBtn.onclick = async () => {
+async function toggleMulti() {
   if (busy) return;
-  if (recording && !meeting) { status("Stop talking first (⌘L), then start the meeting.", 4000); return; }
+  if (!tapper) { status("Listening to multiple speakers needs the Speakeasy app.", 4000); return; }
+  if (recording && !meeting) { status("Stop listening first (⌘L), then press ⇧⌘L.", 4000); return; }
   if (!recording && !docName) { status("Open a document first, under Documents.", 4000); return; }
   busy = true;
   try { recording ? await stop() : await start(true); }
-  catch (e) { status("meeting error: " + e.message, 8000); if (interim) endInsert(); }
+  catch (e) { status("multiple speakers: " + e.message, 8000); if (recording) await stop().catch(() => {}); else if (interim) endInsert(); }
   busy = false;
-};
+}
 
 function applyResult(r) {
+  keepInsertPoint();
+  setWorking(recording && (!!r.hearing || heardSpeech));   // speech still on its way to words
   if (meeting) return applyMeeting(r);
   if (r.command) runVoiceCommand(r.command);
   if (picking) {                     // choosing a document: what you say is a name, not text
@@ -453,26 +635,29 @@ function applyResult(r) {
   if (!interim) {
     if (recording && !docName && r.final.length > insertedLen) {
       insertedLen = r.final.length;
-      status("No document is open, so that wasn't kept. Say “open document” and a name.", 6000);
+      status("No document is open, so that wasn't kept. Say “Check, list documents” or “Check, new document”.", 6000);
     }
     return;
   }
   let add = r.final.slice(insertedLen);
   insertedLen = r.final.length;
-  if (add) {
-    const before = lastNode ? "x" : textBefore(interim);
-    if (!lastNode) add = add.replace(/^\s+/, "");
-    if (!lastNode && before && !/\s$/.test(before)) add = " " + add;
-    lastNode = document.createTextNode(add);
-    interim.before(lastNode);
+  if (add.trim()) {
+    const before = textBefore(interim);
+    add = add.replace(/^\s+/, "");
+    if (before && !/\s$/.test(before) && !/(^|\s)["(]$/.test(before)) add = " " + add;
+    if (lowerNext && !/^\s*I\b/.test(add)) add = add.replace(/^(\s*)(\p{Lu})(?=\p{Ll})/u, (m, a, b) => a + b.toLowerCase());
+    lowerNext = false;
+    const n = lastNode = lastPhrase = document.createTextNode(add);
+    interim.before(n); undoStack.push(() => n.remove());
     scheduleSave();
   }
+  for (const e of r.edits || []) runEdit(e);
   const pre = (insertedLen || (textBefore(interim) && !/\s$/.test(textBefore(interim)))) ? " " : "";
   interim.textContent = r.interim ? pre + r.interim : "";
   // keep the words being spoken in view
   const box = interim.getBoundingClientRect();
   if (box.bottom > innerHeight * 0.7) scroller.scrollBy({ top: box.bottom - innerHeight * 0.55, behavior: "smooth" });
-  if (r.ms) status("listening · " + r.ms + " ms");
+  if (r.ms && recording) status("listening · " + r.ms + " ms");
 }
 function endInsert() {
   if (!interim) return;
@@ -530,9 +715,13 @@ async function start(asMeeting = false) {
   const node = new AudioWorkletNode(ctx, "tap");
   carry = new Float32Array(0); pending = []; pendingLen = 0;
   node.port.onmessage = (e) => {
-    const c = toSR(e.data, ctx.sampleRate); pending.push(c); pendingLen += c.length;
+    const c = toSR(e.data, ctx.sampleRate);
+    if (speaking || performance.now() < quietUntil) c.fill(0);   // don't type up the read-back voice
+    pending.push(c); pendingLen += c.length;
     let sum = 0; for (let i = 0; i < c.length; i++) sum += c[i] * c[i];
-    levelEl.style.width = Math.min(100, Math.sqrt(sum / Math.max(1, c.length)) * 600) + "%";
+    const rms = Math.sqrt(sum / Math.max(1, c.length));
+    levelEl.style.width = Math.min(100, rms * 600) + "%";
+    meterFrame(rms);
   };
   const mute = ctx.createGain(); mute.gain.value = 0;
   src.connect(node); node.connect(mute); mute.connect(ctx.destination);
@@ -542,14 +731,15 @@ async function start(asMeeting = false) {
   meeting = asMeeting; lastWho = null;
   if (meeting) {
     const when = new Date().toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-    meetingWrite((context.trim() ? "\n\n" : "") + "MEETING · " + when);
+    meetingWrite((context.trim() ? "\n\n" : "") + "MULTIPLE SPEAKERS · " + when);
   }
   await fetch("/start", { method: "POST", body: JSON.stringify({ context, meeting }) });
   recording = true; recDot.classList.add("on"); toggleBtn.textContent = "Stop (⌘L)";
+  document.body.classList.add("listening");
   if (meeting) {
     const r = await tapper.postMessage("start");
     if (r.error) throw new Error(r.error);
-    meetBtn.textContent = "End meeting"; showMeetingStatus();
+    showMeetingStatus();
     meetPoll = setInterval(showMeetingStatus, 1000);
   } else status("listening · " + stream.getAudioTracks()[0].label, 2500);
   if (!loopRunning) sendLoop();
@@ -563,16 +753,23 @@ async function sendLoop() {
   loopRunning = true;
   while (recording) {
     if (pendingLen < SR * 0.3) { await new Promise(r => setTimeout(r, 80)); continue; }
+    let j;
     try {
+      heardSpeech = false; askedAt = performance.now();
       const r = await fetch("/chunk", { method: "POST", body: takePending().buffer });
-      applyResult(await r.json());
+      j = await r.json();
     } catch (e) { status("server not reachable", 8000); }
+    askedAt = 0;
+    // a problem on the page is not the server's: say which, so it can be found
+    if (j) try { applyResult(j); } catch (e) { status("page error: " + e.message, 8000); console.error(e); }
   }
   loopRunning = false;
 }
 async function stop() {
-  recording = false; recDot.classList.remove("on"); toggleBtn.textContent = "Talk (⌘L)";
-  levelEl.style.width = "0";
+  recording = false; recDot.classList.remove("on"); toggleBtn.textContent = "Listen (⌘L)";
+  document.body.classList.remove("listening");
+  levelEl.style.width = "0"; setWorking(false); askedAt = 0;
+  waveLevels.fill(0); drawWave();
   stream?.getTracks().forEach(t => t.stop()); await ctx?.close();
   while (loopRunning) await new Promise(r => setTimeout(r, 30));
   if (pendingLen) applyResult(await (await fetch("/chunk", { method: "POST", body: takePending().buffer })).json());
@@ -580,7 +777,7 @@ async function stop() {
   if (meeting) { clearInterval(meetPoll); await tapper.postMessage("stop"); }   // the other side's last words first
   applyResult(await (await fetch("/stop", { method: "POST" })).json());
   endInsert();
-  if (meeting) { meeting = false; meetBtn.textContent = "Meeting"; status("meeting written down", 3000); }
+  if (meeting) { meeting = false; status("multiple speakers: stopped", 3000); }
 }
 
 let busy = false;
@@ -604,19 +801,24 @@ copyBtn.onclick = async () => {
 
 // Full screen. Esc is left to the browser, so it leaves full screen as usual.
 const fullBtn = document.getElementById("full");
+const windowCtl = window.webkit?.messageHandlers?.window;   // the Speakeasy app fills the screen
+function windowFilled(on) { fullBtn.textContent = on ? "Exit full screen" : "Full screen"; }
 fullBtn.onmousedown = (e) => e.preventDefault();
 fullBtn.onclick = async () => {
+  if (windowCtl) { windowFilled((await windowCtl.postMessage("fill")).filled); return; }
   if (document.fullscreenElement) await document.exitFullscreen();
   else await document.documentElement.requestFullscreen();
 };
+if (windowCtl) windowCtl.postMessage("state").then(r => windowFilled(r.filled));
 document.addEventListener("fullscreenchange", () => {
   fullBtn.textContent = document.fullscreenElement ? "Exit full screen" : "Full screen";
 });
 
-// Command-L starts and stops talking.
+// ⌘L starts and stops listening; ⇧⌘L listens to multiple speakers (both sides of a call).
 document.addEventListener("keydown", (e) => {
-  if (e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey && e.code === "KeyL") {
-    e.preventDefault(); e.stopPropagation(); if (!e.repeat) toggle();
+  if (e.metaKey && !e.altKey && !e.ctrlKey && e.code === "KeyL") {
+    e.preventDefault(); e.stopPropagation();
+    if (!e.repeat) e.shiftKey ? toggleMulti() : toggle();
   }
 }, true);
 </script>

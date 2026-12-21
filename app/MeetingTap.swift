@@ -13,7 +13,9 @@ final class MeetingTap {
     static let apps: [(String, String)] = [
         ("us.zoom", "Zoom"), ("com.microsoft.teams", "Teams"), ("com.cisco.webex", "Webex"),
         ("com.tinyspeck.slackmacgap", "Slack"), ("com.hnc.Discord", "Discord"), ("com.apple.FaceTime", "FaceTime"),
-        ("com.google.Chrome", "Chrome"), ("com.apple.Safari", "Safari"), ("com.apple.WebKit", "Safari"),
+        // FaceTime's app doesn't play the call: the system's call service (avconferenced) does
+        ("com.apple.avconferenced", "FaceTime"),
+        ("com.google.Chrome", "Chrome"), ("com.apple.Safari", "Safari"),
         ("org.mozilla.firefox", "Firefox"), ("com.microsoft.edgemac", "Edge"), ("company.thebrowser", "Arc"),
         ("com.brave.Browser", "Brave")]
     let send: URL
@@ -22,8 +24,15 @@ final class MeetingTap {
     private var tapID = AudioObjectID(kAudioObjectUnknown), aggID = AudioObjectID(kAudioObjectUnknown)
     private var procID: AudioDeviceIOProcID?
     private var tapped: [AudioObjectID] = []
-    private(set) var hearing: [String] = []
-    private(set) var ready = false          // macOS takes a few seconds to start listening
+    // Setting up the tap takes macOS a few seconds, so it all happens on this queue, never on
+    // the main thread (that froze the window). The page reads hearing/ready through the lock.
+    private let work = DispatchQueue(label: "meeting-setup")
+    private var _hearing: [String] = [], _ready = false
+    var hearing: [String] { lock.lock(); defer { lock.unlock() }; return _hearing }
+    var ready: Bool { lock.lock(); defer { lock.unlock() }; return _ready }
+    private func set(hearing h: [String]? = nil, ready r: Bool? = nil) {
+        lock.lock(); if let h = h { _hearing = h }; if let r = r { _ready = r }; lock.unlock()
+    }
     private var tapDesc: CATapDescription?
     private var rate = 48000.0, channels = 1, interleaved = true
     private var scan: Timer?
@@ -36,18 +45,21 @@ final class MeetingTap {
 
     func start() {
         running = true
-        rescan()
-        scan = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.rescan() }
+        work.async { self.rescan() }
+        scan = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            self.work.async { if self.running { self.rescan() } }
+        }
         let t = Thread { [weak self] in self?.sendLoop() }; sender = t; t.start()
     }
 
     /// stop listening, then wait until everything heard so far has reached the server
     func stop(_ done: @escaping () -> Void) {
         scan?.invalidate(); scan = nil
-        teardown()
-        running = false
-        DispatchQueue.global().async { [weak self] in
-            while self?.sender?.isFinished == false { Thread.sleep(forTimeInterval: 0.02) }
+        work.async { [self] in
+            teardown()
+            lock.lock(); running = false; lock.unlock()
+            while sender?.isFinished == false { Thread.sleep(forTimeInterval: 0.02) }
             DispatchQueue.main.async(execute: done)
         }
     }
@@ -64,11 +76,19 @@ final class MeetingTap {
                 if AudioObjectGetPropertyData(p, &addr, 0, nil, &size, &pid) == noErr,
                    NSRunningApplication(processIdentifier: pid) == nil, Self.programName(pid) == t { name = t }
             } else {
-                name = Self.apps.first { bundle.hasPrefix($0.0) }?.1
+                let pid = Self.pid(p)
+                if pid == getpid() { continue }            // never Speakeasy's own sound
+                if bundle.hasPrefix("com.apple.WebKit") {
+                    // web pages play sound from a WebKit process that any app's web view can
+                    // own (Speakeasy's window, Mail, FaceTime...): count it only for Safari
+                    name = Self.owner(pid).hasPrefix("com.apple.Safari") ? "Safari" : nil
+                } else {
+                    name = Self.apps.first { bundle.hasPrefix($0.0) }?.1
+                }
             }
             if let n = name { want.append(p); if !names.contains(n) { names.append(n) } }
         }
-        hearing = names
+        set(hearing: names)
         if want.isEmpty || want.sorted() == tapped.sorted() { return }
         // a meeting app gained a process (browsers do): change what the running tap hears.
         // Rebuilding it instead would leave a gap of a few seconds with nothing heard.
@@ -81,6 +101,22 @@ final class MeetingTap {
         }
         teardown()
         build(want)
+    }
+
+    static func pid(_ p: AudioObjectID) -> pid_t {
+        var pid = pid_t(0); var size = UInt32(MemoryLayout<pid_t>.size)
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyPID, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        return AudioObjectGetPropertyData(p, &addr, 0, nil, &size, &pid) == noErr ? pid : -1
+    }
+
+    /// The app a helper process works for: a WebKit process "belongs" to the app whose web view
+    /// started it. macOS keeps that link; this asks for it (by name, as it isn't public).
+    private typealias Responsible = @convention(c) (pid_t) -> pid_t
+    private static let responsible: Responsible? = dlsym(UnsafeMutableRawPointer(bitPattern: -2),
+        "responsibility_get_pid_responsible_for_pid").map { unsafeBitCast($0, to: Responsible.self) }
+    static func owner(_ pid: pid_t) -> String {
+        guard pid > 0, let r = responsible?(pid), r > 0 else { return "" }
+        return NSRunningApplication(processIdentifier: r)?.bundleIdentifier ?? ""
     }
 
     static func processes() -> [AudioObjectID] {
@@ -135,7 +171,7 @@ final class MeetingTap {
             self?.take(input)
         }
         guard err == noErr, AudioDeviceStart(aggID, procID) == noErr else { teardown(); return }
-        tapped = procs; ready = true
+        tapped = procs; set(ready: true)
     }
 
     private func teardown() {
@@ -145,7 +181,7 @@ final class MeetingTap {
         }
         if tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tapID) }
         procID = nil; aggID = AudioObjectID(kAudioObjectUnknown); tapID = AudioObjectID(kAudioObjectUnknown); tapped = []
-        tapDesc = nil; ready = false
+        tapDesc = nil; set(ready: false)
     }
 
     // MARK: sound to 16 kHz mono, then to the server
