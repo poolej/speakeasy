@@ -1,4 +1,4 @@
-// Stentor: a Mac window around the writing page (index.html), and the keeper of the
+// Speakeasy: a Mac window around the writing page (index.html), and the keeper of the
 // speech server (server.py). It starts the server when it opens and stops it when it quits.
 // Built by make_app.sh, which records where Python and this project are in Info.plist.
 import Cocoa
@@ -37,7 +37,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 720),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
-        window.title = "Stentor"
+        window.title = "Speakeasy"
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = Self.ink
         window.titlebarAppearsTransparent = true
@@ -60,21 +60,21 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     static let ink = NSColor(red: 0.05, green: 0.05, blue: 0.05, alpha: 1)
 
     func say(_ text: String) {
-        web.loadHTMLString("<title>Stentor</title><body style='margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0d0d0d;color:#8a8a8a;font:16px -apple-system'>\(text)</body>", baseURL: nil)
+        web.loadHTMLString("<title>Speakeasy</title><body style='margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0d0d0d;color:#8a8a8a;font:16px -apple-system'>\(text)</body>", baseURL: nil)
     }
 
     // MARK: the speech server
     func serverIsUp(_ done: @escaping (Bool) -> Void) {
         let ask = URLRequest(url: home, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
         URLSession.shared.dataTask(with: ask) { data, _, _ in
-            let ours = data.flatMap { String(data: $0, encoding: .utf8) }?.contains("Stentor") ?? false
+            let ours = data.flatMap { String(data: $0, encoding: .utf8) }?.contains("Speakeasy") ?? false
             DispatchQueue.main.async { done(ours) }
         }.resume()
     }
 
     func startServer() {
         guard let project = project, let python = setting("LDPython") else {
-            return fail("Stentor can't find its folder.", "It may have been moved. Run make_app.sh again in the folder where it is now.")
+            return fail("Speakeasy can't find its folder.", "It may have been moved. Run make_app.sh again in the folder where it is now.")
         }
         let log = project.appendingPathComponent("server.log")
         FileManager.default.createFile(atPath: log.path, contents: nil)
@@ -129,7 +129,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
             if answered { return }; answered = true
             if !saved {
                 let a = NSAlert(); a.messageText = "Your latest writing isn't saved."
-                a.informativeText = "Stentor couldn't save it. You can go back and copy it somewhere safe."
+                a.informativeText = "Speakeasy couldn't save it. You can go back and copy it somewhere safe."
                 a.addButton(withTitle: "Go Back"); a.addButton(withTitle: "Quit Anyway")
                 if a.runModal() == .alertFirstButtonReturn { quitting = false; return app.reply(toApplicationShouldTerminate: false) }
             }
@@ -167,11 +167,11 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         func menu(_ title: String, _ items: [NSMenuItem]) { let top = NSMenuItem(), m = NSMenu(title: title); items.forEach(m.addItem); top.submenu = m; bar.addItem(top) }
         func item(_ t: String, _ a: Selector, _ k: String = "", _ mods: NSEvent.ModifierFlags = .command, mine: Bool = false) -> NSMenuItem {
             let i = NSMenuItem(title: t, action: a, keyEquivalent: k); i.keyEquivalentModifierMask = mods; if mine { i.target = self }; return i }
-        menu("Stentor", [
-            item("About Stentor", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), .separator(),
-            item("Hide Stentor", #selector(NSApplication.hide(_:)), "h"),
+        menu("Speakeasy", [
+            item("About Speakeasy", #selector(NSApplication.orderFrontStandardAboutPanel(_:))), .separator(),
+            item("Hide Speakeasy", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), .separator(),
-            item("Quit Stentor", #selector(NSApplication.terminate(_:)), "q")])
+            item("Quit Speakeasy", #selector(NSApplication.terminate(_:)), "q")])
         menu("File", [item("Show Drafts in Finder", #selector(showDrafts), mine: true), .separator(), item("Close", #selector(NSWindow.performClose(_:)), "w")])
         menu("Edit", [
             item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(),

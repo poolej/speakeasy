@@ -3,7 +3,7 @@ drafts/
 settings.json
 *.tmp
 server.log
-Stentor.app/
+Speakeasy.app/
 .DS_Store
 __pycache__/
 

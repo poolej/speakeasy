@@ -1,4 +1,4 @@
-# Stentor
+# Speakeasy
 
 A dark, distraction-free writing window you can type in or talk to. Speech is turned into text by
 Whisper (large-v3-turbo) running entirely on your Mac. Your voice and your writing are not sent
@@ -23,24 +23,24 @@ Python and everything else.
    Then download the code. It stays in this folder, along with your writing (this puts it in your
    home folder):
 
-       gh repo clone poolej/stentor ~/stentor
+       gh repo clone poolej/speakeasy ~/speakeasy
 
    On someone else's Mac, `gh auth logout` signs you out again when you're done. You'd sign in
    again to update.
 
 3. Install. This downloads about 2 GB, including the Whisper speech model:
 
-       cd ~/stentor
+       cd ~/speakeasy
        bash install.sh
 
-4. Drag Stentor from the Finder window that opens to the Dock, and click it. The first
+4. Drag Speakeasy from the Finder window that opens to the Dock, and click it. The first
    time you press Talk, macOS asks to use the microphone: allow it.
 
 To update later, quit the app and run this. Your writing isn't touched:
 
-    cd ~/stentor && git pull && bash install.sh
+    cd ~/speakeasy && git pull && bash install.sh
 
-Don't delete the stentor folder: your documents are in its drafts folder. If you move it,
+Don't delete the speakeasy folder: your documents are in its drafts folder. If you move it,
 run `bash install.sh` again in the new place.
 
 ## Using it
@@ -74,6 +74,6 @@ after it:
 
 Install Google Drive for desktop and sign in to the Google account you want to use. In Local
 Dictation, open Documents and click "Choose backup folder…", then pick that account's My Drive.
-A "Stentor" folder is made there with the latest copy of every document, plus a "daily"
+A "Speakeasy" folder is made there with the latest copy of every document, plus a "daily"
 folder with one dated copy per day. Each Mac chooses its own folder, so each person backs up to
 their own account. The choice is stored in settings.json, which stays on that Mac.

@@ -8,7 +8,7 @@ server only listens on 127.0.0.1.
 
 Run:
     python3 server.py
-then open http://127.0.0.1:8765 (normally the Stentor app does both; see README.md).
+then open http://127.0.0.1:8765 (normally the Speakeasy app does both; see README.md).
 """
 
 import hashlib
@@ -68,7 +68,7 @@ SAVE_LOCK = threading.Lock()
 # in settings.json next to this file and never leaves this Mac.
 SETTINGS = HERE / "settings.json"
 BACKUP_EVERY = 3 * 60       # check for changed documents this often (seconds)
-BACKUP_SUBFOLDER = "Stentor"
+BACKUP_SUBFOLDER = "Speakeasy"
 BACKUP_LOCK = threading.Lock()
 BACKUP_STATE = {"last": None, "error": None}
 
@@ -533,7 +533,7 @@ def choose_backup_folder():
         start = Path.home()
     script = (
         'tell me to activate\n'
-        f'set f to choose folder with prompt "Choose where Stentor should back up your documents. '
+        f'set f to choose folder with prompt "Choose where Speakeasy should back up your documents. '
         f'A folder called {BACKUP_SUBFOLDER} will be made inside it." '
         f'default location (POSIX file "{start}")\n'
         'POSIX path of f'

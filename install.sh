@@ -1,13 +1,13 @@
 #!/bin/bash
-# Sets up Stentor on this Mac. Run it with:  bash install.sh
+# Sets up Speakeasy on this Mac. Run it with:  bash install.sh
 # Everything goes in this folder, apart from the speech model and a copy of Python, which go
 # in your home folder (~/.cache/huggingface and ~/.local/share/uv). Safe to run again.
 set -e
 cd "$(dirname "$0")"
 stop() { echo; echo "$1"; exit 1; }
 
-[ "$(uname -m)" = arm64 ] || stop "This Mac has an Intel processor. Stentor needs Apple silicon (M1 or later)."
-[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || stop "This Mac has macOS $(sw_vers -productVersion). Stentor needs macOS 14 or later."
+[ "$(uname -m)" = arm64 ] || stop "This Mac has an Intel processor. Speakeasy needs Apple silicon (M1 or later)."
+[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || stop "This Mac has macOS $(sw_vers -productVersion). Speakeasy needs macOS 14 or later."
 if ! xcrun --find swiftc >/dev/null 2>&1; then
   xcode-select --install 2>/dev/null || true
   stop "Apple's command line tools are needed first. Click Install in the window that opened, wait for it to finish, then run this again."
@@ -29,5 +29,5 @@ echo "2 of 3  Downloading the speech model (about 1.6 GB, one time only)"
 echo "3 of 3  Building the app"
 bash make_app.sh
 echo
-echo "Done. Drag Stentor from the Finder window to the Dock, then click it."
-[ -n "$NO_REVEAL" ] || open -R "Stentor.app"
+echo "Done. Drag Speakeasy from the Finder window to the Dock, then click it."
+[ -n "$NO_REVEAL" ] || open -R "Speakeasy.app"
