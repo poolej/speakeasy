@@ -40,6 +40,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "window")
         synth.delegate = self
         web = WKWebView(frame: .zero, configuration: config)
+        let size = UserDefaults.standard.double(forKey: "textSize"); if size > 0 { web.pageZoom = min(3, max(0.5, size)) }
         web.uiDelegate = self
         web.navigationDelegate = self
         web.underPageBackgroundColor = Self.ink
@@ -66,16 +67,16 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
         NSApp.activate(ignoringOtherApps: true)
         titleWatch = web.observe(\.title) { [weak self] v, _ in
             if let t = v.title, !t.isEmpty { self?.window.title = t } }
-        say("Loading the speech model. This takes a few seconds.")
+        say("I'd like to hear what you have to say :)")
         serverIsUp { up in
             if !up { self.startServer() }
             self.waitForServer()
         }
     }
-    static let ink = NSColor(red: 0.05, green: 0.05, blue: 0.05, alpha: 1)
+    static let ink = NSColor(srgbRed: 27/255, green: 28/255, blue: 31/255, alpha: 1)   // #1b1c1f, the same as the page
 
     func say(_ text: String) {
-        web.loadHTMLString("<title>Speakeasy</title><body style='margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#0d0d0d;color:#8a8a8a;font:16px -apple-system'>\(text)</body>", baseURL: nil)
+        web.loadHTMLString("<title>Speakeasy</title><body style='margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#1b1c1f;color:#98958f;font:16px -apple-system'>\(text)</body>", baseURL: nil)
     }
 
     // MARK: the speech server
@@ -279,6 +280,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     @objc func voiceCommands() { web.evaluateJavaScript("showCommands()") }
     @objc func listen() { web.evaluateJavaScript("toggle()") }
     @objc func newDocument() { web.evaluateJavaScript("newDoc('')") }
+    @objc func versions() { web.evaluateJavaScript("showVersions()") }
+    @objc func saveVersion() { web.evaluateJavaScript("saveVersion()") }
+    @objc func saveAs() { web.evaluateJavaScript("saveAs()") }
     @objc func openDocuments() { web.evaluateJavaScript("openDocuments()") }
     @objc func copyAll() {
         web.evaluateJavaScript("textToCopy()") { [weak self] r, _ in
@@ -307,9 +311,10 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
     func windowDidResize(_ n: Notification) { web?.evaluateJavaScript("windowFilled(\(isFilled))") }
 
     // MARK: menus
-    @objc func bigger() { web.pageZoom = min(3, web.pageZoom * 1.1) }
-    @objc func smaller() { web.pageZoom = max(0.5, web.pageZoom / 1.1) }
-    @objc func actualSize() { web.pageZoom = 1 }
+    @objc func bigger() { setSize(min(3, web.pageZoom * 1.1)) }
+    @objc func smaller() { setSize(max(0.5, web.pageZoom / 1.1)) }
+    @objc func actualSize() { setSize(1) }
+    func setSize(_ z: CGFloat) { web.pageZoom = z; UserDefaults.standard.set(Double(z), forKey: "textSize") }   // kept for next time
     @objc func showDrafts() {
         let docs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Documents/Speakeasy")
         NSWorkspace.shared.open(docs)
@@ -336,6 +341,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
             item("Quit Speakeasy", #selector(NSApplication.terminate(_:)), "q")])
         menu("File", [item("New Document", #selector(newDocument), "n", mine: true),
                       item("List Documents…", #selector(openDocuments), "o", mine: true), .separator(),
+                      item("Save Version", #selector(saveVersion), "s", mine: true),
+                      item("Save As…", #selector(saveAs), "s", [.command, .shift], mine: true),
+                      item("Earlier Versions…", #selector(versions), mine: true), .separator(),
                       item("Show Documents in Finder", #selector(showDrafts), mine: true), .separator(),
                       item("Close", #selector(NSWindow.performClose(_:)), "w")])
         menu("Edit", [
@@ -359,11 +367,12 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate
             item("Read Back Everything", #selector(readAll), "r", [.command, .shift], mine: true),
             item("Stop Reading", #selector(stopReading), ".", mine: true), .separator(), voice, .separator(),
             // no key equivalent here: the page handles ⇧⌘L itself, and both would toggle it twice
-            item("Listen to Multiple Speakers (⇧⌘L)", #selector(multi), mine: true)])
+            item("Listen to Multiple Speakers (⇧⌘L)", #selector(multi), mine: true), .separator(),
+            item("List Commands…", #selector(voiceCommands), "/", mine: true)])
         bar.items.last?.submenu?.delegate = self      // fetches the microphones as it opens
         menu("Window", [item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Zoom", #selector(NSWindow.performZoom(_:)))])
         NSApp.windowsMenu = bar.items.last?.submenu
-        menu("Help", [item("Voice Commands", #selector(voiceCommands), mine: true)])
+        menu("Help", [item("List Commands…", #selector(voiceCommands), mine: true)])
         NSApp.helpMenu = bar.items.last?.submenu
         NSApp.mainMenu = bar
     }

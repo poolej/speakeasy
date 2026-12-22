@@ -21,6 +21,7 @@ import signal
 import subprocess
 import threading
 import time
+import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -54,6 +55,10 @@ HALLUCINATIONS = {
 
 # A punctuated sentence in the prompt nudges Whisper to punctuate and capitalize.
 PUNCT_HINT = "Hello. This is a dictated draft of a book, written with full punctuation, capital letters, and quotation marks."
+# Hesitations: this nudges Whisper to write a pause as "...", which no_ellipses then takes out.
+# Without it, it writes a period at every pause ("The ferry. Left at. Seven."), and those
+# can't be told from real ones.
+PAUSE_HINT = "Well... I think... it's hard to say. And... maybe we... could try."
 
 # Every document is a .txt file in Documents/Speakeasy, where people expect to find them.
 DRAFTS = Path(os.environ.get("SPEAKEASY_DOCS") or Path.home() / "Documents" / "Speakeasy")
@@ -92,9 +97,9 @@ class Session:
 
     def context(self):
         # the text just before the cursor, plus whatever was said so far this session
-        text = (self.doc_context + " " + " ".join(self.finals)).strip()
+        text = plain_characters(no_ellipses((self.doc_context + " " + " ".join(self.finals)).strip()))
         # the right spellings go first, so the hint never ends with them (see echoes_prompt)
-        return (spelling_hint() + PUNCT_HINT + " " + text[-300:]).strip()
+        return (spelling_hint() + PUNCT_HINT + " " + PAUSE_HINT + " " + text[-300:]).strip()
 
 
 S = Session()      # your microphone
@@ -130,25 +135,59 @@ def trailing_silence(audio):
     return quiet * FRAME / SR
 
 
-def transcribe(audio, prompt):
-    if len(audio) < int(0.3 * SR) or not has_speech(audio):
-        return ""
+# Over noise, Whisper can get stuck: one word, phrase or odd symbol over and over, up to its limit.
+STUCK = re.compile(r"(?P<one>\S+(?:\s+\S+){0,7}?)(?:\s+(?P=one)){7,}(?:\s+\S+)?\s*$"
+                   r"|(?P<run>\S{1,12}?)(?P=run){11,}", re.I)
+
+
+def plain_characters(text):
+    """Only what belongs in English writing: no made-up symbols, emoji or other alphabets."""
+    def ok(c):
+        if c.isascii():
+            return c.isprintable() or c in "\n\t"
+        kind = unicodedata.category(c)
+        if kind[0] == "L":
+            return unicodedata.name(c, "").startswith(("LATIN", "GREEK"))
+        return kind[0] in "MNPZ" or kind == "Sc" or c in "°©®™×÷±"
+    return "".join(c for c in text if ok(c))
+
+
+def run_whisper(audio, prompt, temperature=0.0):
     with MODEL_LOCK:
         result = mlx_whisper.transcribe(
             audio,
             path_or_hf_repo=MODEL,
             language="en",
-            temperature=0.0,
+            temperature=temperature,
             condition_on_previous_text=False,
             initial_prompt=prompt,
             verbose=None,
         )
     parts = []
     for seg in result.get("segments", []):
-        if seg.get("no_speech_prob", 0) > 0.6 and seg.get("avg_logprob", 0) < -1.0:
+        unsure = seg.get("avg_logprob", 0) < -1.0
+        if unsure and seg.get("no_speech_prob", 0) > 0.6:
             continue
-        parts.append(seg["text"].strip())
-    text = " ".join(p for p in parts if p).strip()
+        said = seg["text"].strip()
+        # a word or two it's not sure of is a noise, unless it could be a command
+        if unsure and len(said.split()) <= 3 and not said.lower().startswith(trigger_word()):
+            continue
+        parts.append(said)
+    return " ".join(p for p in parts if p).strip()
+
+
+def transcribe(audio, prompt):
+    if len(audio) < int(0.3 * SR) or not has_speech(audio):
+        return ""
+    raw = run_whisper(audio, prompt)
+    if STUCK.search(raw):            # try once more, a little differently: there may be words in there
+        raw = run_whisper(audio, prompt.replace(PAUSE_HINT, ""), 0.2)
+        stuck = STUCK.search(raw)
+        if stuck:                    # keep what came before it got stuck
+            raw = raw[:stuck.start()].strip()
+    text = re.sub(r"[ \t]{2,}", " ", plain_characters(raw)).strip()
+    if not re.search(r"[^\W_]", text):
+        return ""
     if text.lower() in HALLUCINATIONS or only_filler(text) or from_hint(text) or echoes_prompt(text, prompt) or sound_label(text):
         return ""
     return apply_corrections(text)
@@ -214,7 +253,9 @@ HINT_GRAMS = {g for g in _grams(_HINT_WORDS)
 
 
 def from_hint(text):
-    return bool(_grams(re.sub(r"[^a-z ]+", " ", text.lower()).split()) & HINT_GRAMS)
+    words = re.sub(r"[^a-z ]+", " ", text.lower()).split()
+    pause = " ".join(re.sub(r"[^a-z ]+", " ", PAUSE_HINT.lower()).split())
+    return bool(_grams(words) & HINT_GRAMS) or (len(words) >= 6 and " ".join(words) in pause)
 
 
 # What Whisper says over noise: "Thank you. Thank you. Bye." A phrase made only of these is dropped.
@@ -339,7 +380,7 @@ def split_edits(text):
     word = re.escape(trigger_word())
     edits = []
     while True:
-        starts = [m.start() for m in re.finditer(r"(?:^|(?<=[.!?]))\s*" + word + r"\b", text, re.I)]
+        starts = [m.start() for m in re.finditer(r"(?:^|(?<=[.!?\u2026]))\s*" + word + r"\b", text, re.I)]
         if not starts:
             return text, edits
         cut = starts[-1]                        # the last trigger that starts a sentence
@@ -352,6 +393,66 @@ def split_edits(text):
         text = text[:cut].strip()
 
 
+# Whisper writes "..." where you hesitate. A pause is just a pause, so they're taken out.
+DOTS = re.compile(r"\s*(?:\u2026|\.(?:\s?\.)+)[\s.\u2026]*")
+UNFINISHED = set("a an the and or but nor of to in on at by for from with as if that than my your his her its our "
+                 "their this these those is are was were be been am i you we they he she it can could will would "
+                 "should to not so because when while who which what".split())
+HESITATION = {"um", "uh", "er", "well", "yeah", "yes", "no", "okay", "ok", "hmm"}
+
+
+def no_ellipses(text):
+    def fix(m):
+        before, after = text[:m.start()], text[m.end():]
+        if not before or not after:
+            return ""
+        if after[0] in "\"'\u201d\u2019)?!,;:" and not re.match(r"[\"']\w", after):
+            return ""
+        if before[-1] in ".?!,;:\u2014-(\"\u201c":
+            return " "
+        last = re.split(r"[\s\u2014-]+", before)[-1].lower().strip("\"'\u201c\u2018(")
+        if last in HESITATION:
+            return ", "
+        if last in UNFINISHED or not after[0].isupper():
+            return " "
+        return ", " if re.match(r"I\b", after) else ". "    # a capital: most likely a new sentence
+    return DOTS.sub(fix, text).strip()
+
+
+# "Um" and "uh" are left out, along with the commas around them. ("Uh-oh", "uh-huh" and
+# capitals like UM stay, and so does everything else that was said.)
+_UM = r"(?:[Uu]mm*|[Uu]hh*|[Uu]hm+|[Ee]rm+)(?![\w'\u2019-])"
+FILLERS = re.compile(r"(?P<lead>[,\s]*)(?<![\w'\u2019-])" + _UM + r"(?:[,\s]+" + _UM + r")*(?P<tail>[,\s]*)")
+LEADS_ON = UNFINISHED | {"like", "have", "has", "had", "do", "does", "did", "just", "really", "very", "about", "into", "feel"}
+
+
+def no_fillers(text):
+    out = text
+    pos = 0
+    while (m := FILLERS.search(out, pos)):
+        before, after = out[:m.start()], out[m.end():]
+        first = m.group(0).lstrip(", \t\n")[0].isupper()
+        if not before or before[-1] in ".?!:;\u2014\"\u201c(":      # it began the sentence
+            gap = " " if before and before[-1] not in "\"\u201c(" else ""
+            if first:
+                after = after[:1].upper() + after[1:]
+            if after[:1] in tuple(".?!"):                       # it was the whole sentence
+                after = after[1:].lstrip()
+        elif not after or not re.match(r"[\w\"'\u201c\u2018(]", after):    # it ended the sentence
+            gap = ""
+        else:
+            last = re.split(r"[\s\u2014]+", before)[-1].lower().strip("\"'\u201c\u2018(")
+            next_ = re.match(r"[\"'\u201c\u2018(]*([\w'\u2019]*)", after).group(1).lower()
+            commas = "," in m.group("lead"), "," in m.group("tail")
+            if last == next_:
+                gap = ", "                                      # "and, um and" -> "and, and"
+            else:
+                gap = ", " if all(commas) and last not in LEADS_ON else " "
+        out = before + gap + after
+        pos = len(before)
+    return out.strip()
+
+
 def finalize_locked(sess=S):
     text = transcribe(sess.buf, sess.context())
     # voice commands are off in a meeting: other people's words must never run one
@@ -359,6 +460,7 @@ def finalize_locked(sess=S):
     if text and not cmd and not MEETING["on"] and sess is S:
         text, edits = split_edits(text)
         sess.edits += edits
+    text = no_fillers(no_ellipses(text))
     if cmd:
         sess.command = cmd
     elif text:
@@ -383,7 +485,7 @@ def handle_chunk(samples, sess=S):
             finalize_locked(sess)
         elif sess is S:
             # the other side gets no grey working guess: it would halve the speed of yours
-            sess.interim = transcribe(sess.buf, sess.context())
+            sess.interim = no_fillers(no_ellipses(transcribe(sess.buf, sess.context())))
         return state(t0) if sess is S else {"ok": True}
 
 
@@ -456,6 +558,24 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/rename":
             body = json.loads(data or b"{}")
             self._json(*rename_doc(body.get("name"), body.get("to", "")))
+        elif self.path == "/saveas":
+            body = json.loads(data or b"{}")
+            self._json(*save_doc_as(body.get("name"), body.get("to", "")))
+        elif self.path == "/versions":
+            body = json.loads(data or b"{}")
+            self._json(*list_versions(body.get("name")))
+        elif self.path == "/version":
+            body = json.loads(data or b"{}")
+            self._json(*read_version(body.get("name"), body.get("id")))
+        elif self.path == "/version/save":
+            body = json.loads(data or b"{}")
+            self._json(*save_version(body.get("name")))
+        elif self.path == "/version/restore":
+            body = json.loads(data or b"{}")
+            self._json(*restore_version(body.get("name"), body.get("id"), body.get("base")))
+        elif self.path == "/version/open":
+            body = json.loads(data or b"{}")
+            self._json(*open_version(body.get("name"), body.get("id")))
         elif self.path == "/close":
             with SAVE_LOCK:
                 remember_open("")   # nothing open: next start shows the document list
@@ -619,6 +739,23 @@ def rename_doc(name, to):
             tmp = doc_path(name).with_suffix(".renaming")
             doc_path(name).rename(tmp)
             tmp.rename(doc_path(to))
+            rename_snapshots(name, to)
+        remember_open(to)
+        return doc_info(to), 200
+
+
+def save_doc_as(name, to):
+    """Copy a document to a new name and carry on in the copy. The first one stays as it is."""
+    with SAVE_LOCK:
+        to = clean_name(to)
+        if not name or not doc_path(name).exists():
+            return {"error": "That document doesn't exist any more."}, 404
+        if not to:
+            return {"error": "A document needs a name with at least one letter or number."}, 400
+        clash = find_doc(to)
+        if clash:
+            return {"error": f"There's already a document called {clash}."}, 409
+        write_doc(to, read_doc(name))
         remember_open(to)
         return doc_info(to), 200
 
@@ -657,6 +794,110 @@ def snapshot(name, text, label=""):
     prune_snapshots(name)
 
 
+def rename_snapshots(name, to):
+    # a renamed document keeps its earlier versions
+    for f in snapshots_of(name):
+        new = f.with_name(to + f.name[len(name):])
+        try:
+            f.rename(new if new.name.lower() == f.name.lower() else unique(new))
+        except OSError:
+            pass    # that copy stays under the old name; the document itself is renamed
+
+
+# ---------- earlier versions (File > Earlier Versions…): the dated copies in backups ----------
+VERSION_NOTES = {"saved_by_you": "saved by you", "before_big_cut": "before a big cut", "before_restore": "before a restore",
+                 "server_start": "when Speakeasy started"}
+SNAP_WHEN = re.compile(r"_(\d{4}-\d{2}-\d{2}_\d{6})(?:_([a-z_]+))?(?:~(\d+))?$")
+NO_VERSION = {"error": "That version isn't there any more."}, 404
+
+
+def list_versions(name):
+    """A document's dated copies, newest first, leaving out repeats of the same text. Of
+    several copies in a row with the same text, one saved with ⌘S is the one listed."""
+    with SAVE_LOCK:
+        if not name or not doc_path(name).exists():
+            return {"error": "That document doesn't exist any more."}, 404
+        found = []
+        for f in snapshots_of(name):
+            when, label, n = SNAP_WHEN.search(f.stem).groups()
+            try:
+                found.append((when, int(n or 1), label, f.name, f.read_text(encoding="utf-8")))
+            except (OSError, UnicodeDecodeError):
+                continue
+        found.sort(key=lambda v: v[:2], reverse=True)
+        out, newer = [], read_doc(name)      # copies that match what's there now aren't earlier
+        same = None                          # the listed copy of the run being looked at
+        for when, _, label, fname, text in found:
+            if text != newer:
+                same = None
+            mine = label == "saved_by_you"
+            if text != newer or (mine and not (same and same["note"] == VERSION_NOTES[label])):
+                if same:
+                    out.remove(same)
+                same = {"id": fname, "when": time.mktime(time.strptime(when, "%Y-%m-%d_%H%M%S")),
+                            "words": len(text.split()), "note": VERSION_NOTES.get(label, "")}
+                out.append(same)
+            newer = text
+        return {"versions": out}, 200
+
+
+def version_file(name, vid):
+    # only ever one of this document's own copies, never any other path
+    return next((f for f in snapshots_of(name or "") if f.name == vid), None)
+
+
+def read_version(name, vid):
+    with SAVE_LOCK:
+        f = version_file(name, vid)
+        return ({"text": f.read_text(encoding="utf-8")}, 200) if f else NO_VERSION
+
+
+def save_version(name):
+    """⌘S: keep a copy of the document as it is now, for good."""
+    with SAVE_LOCK:
+        if not name or not doc_path(name).exists():
+            return {"error": "That document doesn't exist any more."}, 404
+        text = read_doc(name)
+        if not text.strip():
+            return {"error": "There's nothing to save yet."}, 400
+        mine = sorted(f for f in snapshots_of(name) if "_saved_by_you" in f.stem)
+        if not mine or mine[-1].read_text(encoding="utf-8") != text:    # pressing it twice keeps one
+            snapshot(name, text, "_saved_by_you")
+        return {"saved": True}, 200
+
+
+def restore_version(name, vid, base):
+    """Put an earlier version back, after keeping a copy of what's there now."""
+    with SAVE_LOCK:
+        f = version_file(name, vid)
+        if not f or not doc_path(name).exists():
+            return NO_VERSION
+        text, current = f.read_text(encoding="utf-8"), read_doc(name)
+        if base != version_of(current):
+            return {"error": "This document was changed somewhere else, so nothing was restored."}, 409
+        if text != current:
+            snapshot(name, current, "_before_restore")
+            write_doc(name, text)
+        return doc_info(name), 200
+
+
+def open_version(name, vid):
+    """Make a new document from an earlier version. The document it came from isn't touched."""
+    with SAVE_LOCK:
+        f = version_file(name, vid)
+        if not f:
+            return NO_VERSION
+        when = time.strptime(SNAP_WHEN.search(f.stem).group(1), "%Y-%m-%d_%H%M%S")
+        base = to = f"{name[:55].strip()} {time.strftime('%Y-%m-%d %H%M', when)}"
+        n = 2
+        while find_doc(to):
+            to = f"{base} {n}"
+            n += 1
+        write_doc(to, f.read_text(encoding="utf-8"))
+        remember_open(to)
+        return doc_info(to), 200
+
+
 def last_snapshot_age(name):
     snaps = [f.stat().st_mtime for f in snapshots_of(name)]
     return time.time() - max(snaps) if snaps else float("inf")
@@ -664,12 +905,12 @@ def last_snapshot_age(name):
 
 def prune_snapshots(name):
     # keep every snapshot from the last week; for older days keep only the last one of the
-    # day. Conflict copies are never deleted.
+    # day. Conflict copies, and versions the person saved with ⌘S, are never deleted.
     cutoff = time.time() - KEEP_ALL_DAYS * 86400
     by_day = {}
     for f in snapshots_of(name):
         mt = f.stat().st_mtime
-        if mt >= cutoff:
+        if mt >= cutoff or "_saved_by_you" in f.stem:
             continue
         by_day.setdefault(time.strftime("%Y-%m-%d", time.localtime(mt)), []).append((mt, f))
     for files in by_day.values():

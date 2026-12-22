@@ -36,14 +36,18 @@ when you quit. Quitting or closing the window saves first.
 
 - Speakeasy starts listening as soon as it opens. Command-L stops and starts it again. A red dot in the top right means it's listening.
 - Grey text is Whisper's working guess; it turns solid when you pause.
-- Everything else is in the menu bar: File has New Document (⌘N) and List Documents… (⌘O),
+- "Um" and "uh" are left out, and pauses don't turn into "...". Everything else is written as you say it.
+- Words go in where the cursor is. Click somewhere else while it's listening and it carries on there;
+  anything you'd already said stays in the old place.
+- Everything else is in the menu bar: File has New Document (⌘N), List Documents… (⌘O), Save Version (⌘S), Save As… (⇧⌘S) and Earlier Versions…,
   Edit has Copy All (⌥⌘C), View has Full Screen, Speech has listening, the microphone to use
   and read back, and Help
   has the list of voice commands. Short notes ("opened Panda", "saved") show at the bottom for
   a moment.
 
 Documents: each one is a plain text file in Documents/Speakeasy. Use File > List Documents… (⌘O) to
-open, start, rename or close one. You can also say these, each as a sentence on its own with a pause
+open, start, rename or close one. File > Save As… (⇧⌘S) copies the open one to a new name and carries
+on in the copy. You can also say these, each as a sentence on its own with a pause
 after it. Like every command, they start with "Check":
 
 - "Check, list documents" (or "Check, open document") shows the list; then say a name or click
@@ -60,7 +64,7 @@ works at the end of a sentence ("...and that was that. Check, new paragraph."). 
 else, or followed by anything that isn't a command, is written down as usual.
 
 To see them all in the app, say "Check, list commands" (or "Check, what are the commands I can
-use?"), or choose Help > Voice Commands.
+use?"), or choose Speech > List Commands… (⌘/).
 
 - "new paragraph", "new line"
 - "period", "comma", "question mark", "exclamation point", "colon", "semicolon", "dash": the
@@ -124,7 +128,13 @@ Listening to multiple speakers needs macOS 14.2 or later.
   Documents/Speakeasy/backups as a conflict file instead, so newer writing is never overwritten.
 - Only one window can be live at a time; opening another locks the older one.
 - Documents/Speakeasy/backups keeps dated copies of each document: every 5 minutes while it changes, before
-  any save that cuts a lot of text, and when the server starts.
+  any save that cuts a lot of text, and when the server starts. They're all kept for 7 days, then the
+  last one of each day.
+- Saving is automatic. File > Save Version (⌘S) marks a moment you may want to come back to; those
+  copies are kept for good.
+- File > Earlier Versions… shows all the copies of the open document. Restore puts one back, after keeping
+  a copy of what's there now; Open as New Document leaves the open one alone. Renaming a document
+  in Speakeasy keeps its versions with it.
 
 ## Backups to Google Drive (optional)
 

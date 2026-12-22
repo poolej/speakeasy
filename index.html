@@ -4,24 +4,24 @@
 <meta charset="utf-8">
 <title>Speakeasy</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #0d0d0d; }
-  body { color: #b4b4b4; font: 300 18px/1.8 ui-monospace, "SF Mono", Menlo, monospace;
+  html, body { margin: 0; height: 100%; background: #1b1c1f; }
+  body { color: #efe9df; font: 400 23px/1.65 Georgia, serif;
          -webkit-font-smoothing: antialiased; overflow: hidden; }
   #scroller { position: fixed; inset: 0; overflow-y: auto; scrollbar-width: thin;
-              scrollbar-color: #2a2a2a #0d0d0d; }
-  #editor { max-width: 780px; margin: 0 auto; padding: 14vh 40px 60vh; min-height: 100%;
+              scrollbar-color: #3a3b3f #1b1c1f; }
+  #editor { max-width: 740px; margin: 0 auto; padding: 14vh 40px 60vh; min-height: 100%;
             box-sizing: border-box; outline: none; white-space: pre-wrap; word-wrap: break-word;
-            caret-color: #e0e0e0; }
-  body.blank #editor::before { content: "Press ⌘L and start speaking. For a command, say “Check” first, like “Check, new paragraph.”"; opacity: .35; }
+            caret-color: #efe9df; }
+  body.blank #editor::before { content: "Ready when you are :)\A Press ⌘L and I'm all ears."; opacity: .5; }
   body.blank.listening #editor::before { content: "I'm listening :)"; }
-  body.blank.nodoc #editor::before { content: "No document is open. Press ⌘L, then say “Check, list documents” to choose one, or “Check, new document” to start one."; }
-  body.blank.nodoc.listening #editor::before { content: "Speakeasy is listening. Say “Check, list documents” to choose a document, or “Check, new document” to start one."; }
-  .interim { opacity: .4; }
-  ::selection { background: #e6e6e6; color: #fff; }   /* WebKit draws it see-through: a mid grey on black */
+  body.blank.nodoc #editor::before { content: "Nothing’s open right now.\A Press ⌘O to pick a document, or ⌘N to start a new one."; }
+  body.blank.nodoc.listening #editor::before { content: "I'm listening :)\A Say “Check, list documents” to pick one, or “Check, new document” to start a new one."; }
+  .interim { color: #85827d; }
+  ::selection { background: #e6e6e6; color: #fff; }   /* WebKit draws it see-through: a mid grey on charcoal */
 
   #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 14px; align-items: center;
-         justify-content: center; padding: 12px; font: 13px -apple-system, sans-serif; color: #888;
-         background: linear-gradient(transparent, #0d0d0d 40%); opacity: 0; transition: opacity .4s; }
+         justify-content: center; padding: 12px; font: 13px -apple-system, sans-serif; color: #a09d97;
+         background: linear-gradient(transparent, #1b1c1f 40%); opacity: 0; transition: opacity .4s; }
   #bar.show { opacity: 1; }
   #rec { position: fixed; top: 18px; right: 22px; width: 10px; height: 10px; border-radius: 50%;
          background: #e33; display: none; box-shadow: 0 0 8px #e33; }
@@ -30,57 +30,103 @@
   #wave { position: fixed; top: 14px; right: 40px; height: 18px; display: none; gap: 2px;
           align-items: center; pointer-events: none; }
   body.listening #wave { display: flex; }
-  #wave span { width: 3px; height: 2px; border-radius: 2px; background: #8a8a8a; transition: height .08s; }
+  #wave span { width: 3px; height: 2px; border-radius: 2px; background: #98958f; transition: height .08s; }
   /* heard you, words on the way: pulsing dots where they'll appear */
   .interim.working::after { content: "•••"; letter-spacing: 3px; margin-left: 4px;
                             animation: working 1.2s ease-in-out infinite; }
   @keyframes working { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
   #lockmsg { position: fixed; top: 0; left: 0; right: 0; display: none; padding: 14px 24px;
-             font: 14px/1.5 -apple-system, sans-serif; color: #ddd; background: #3a1d1d;
+             font: 14px/1.5 -apple-system, sans-serif; color: #efe9df; background: #3a1d1d;
              border-bottom: 1px solid #6a2c2c; text-align: center; z-index: 10; }
-  #lockmsg button { font: inherit; margin-left: 12px; color: #eee; background: #5a2a2a;
+  #lockmsg button { font: inherit; margin-left: 12px; color: #f7f2ea; background: #5a2a2a;
                     border: 1px solid #8a3c3c; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
   body.locked #lockmsg { display: block; }
-  #docname { position: fixed; top: 16px; left: 22px; font: 13px -apple-system, sans-serif;
-             color: #666; letter-spacing: .02em; }
-  /* the list of voice commands ("Check, list commands" or Help > Voice Commands) */
+  /* the list of voice commands ("Check, list commands" or Speech > List Commands…) */
   #cmds { position: fixed; inset: 0; display: none; align-items: flex-start; justify-content: center;
           padding-top: 8vh; background: rgba(0,0,0,.6); z-index: 21;
-          font: 14px/1.45 -apple-system, sans-serif; color: #bbb; }
+          font: 14px/1.45 -apple-system, sans-serif; color: #c9c4bb; }
   #cmds.show { display: flex; }
-  #cmds .panel { width: 620px; max-width: calc(100vw - 48px); max-height: 80vh; overflow-y: auto;
-                 box-sizing: border-box; background: #161616; border: 1px solid #2e2e2e;
+  #cmds .panel { width: 1040px; max-width: calc(100vw - 48px); max-height: 80vh; overflow-y: auto;
+                 box-sizing: border-box; background: #26272b; border: 1px solid #3d3e42;
                  border-radius: 10px; padding: 18px 22px; }
-  #cmds .lead { color: #ddd; margin: 0 0 12px; }
-  #cmds h3 { font-size: 12px; font-weight: 600; color: #888; text-transform: uppercase;
+  #cmds .lead { color: #efe9df; margin: 0 0 12px; }
+  #cmds h3 { font-size: 12px; font-weight: 600; color: #a09d97; text-transform: uppercase;
              letter-spacing: .06em; margin: 14px 0 4px; }
   #cmds p { margin: 0; }
-  #cmds i { color: #777; }
-  #cmds .foot { color: #666; font-size: 12px; margin-top: 14px; }
+  #cmds i { color: #98958f; }
+  #cmds .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; }
+  #cmds .keys { margin-bottom: 14px; }
+  @media (max-width: 900px) { #cmds .cols { grid-template-columns: 1fr; } #cmds .keys { margin-top: 24px; } }
+  #cmds dl { margin: 0; display: grid; grid-template-columns: 100px 1fr; gap: 8px 12px; }
+  #cmds dt { color: #efe9df; }
+  #cmds dd { margin: 0; }
+  #cmds .foot { color: #908d88; font-size: 12px; margin-top: 14px; }
   #docs { position: fixed; inset: 0; display: none; align-items: flex-start; justify-content: center;
           padding-top: 12vh; background: rgba(0,0,0,.6); z-index: 20;
-          font: 14px/1.4 -apple-system, sans-serif; color: #bbb; }
+          font: 14px/1.4 -apple-system, sans-serif; color: #c9c4bb; }
   #docs.show { display: flex; }
   #docs .panel { width: 600px; max-width: calc(100vw - 48px); box-sizing: border-box; max-height: 70vh; display: flex; flex-direction: column; gap: 10px;
-                 background: #161616; border: 1px solid #2e2e2e; border-radius: 10px; padding: 16px; }
+                 background: #26272b; border: 1px solid #3d3e42; border-radius: 10px; padding: 16px; }
   #docs .row { display: flex; flex-wrap: wrap; gap: 8px; }
-  #docs input { flex: 1; min-width: 160px; font: inherit; color: #ddd; background: #0d0d0d; border: 1px solid #333;
+  #docs input { flex: 1; min-width: 160px; font: inherit; color: #efe9df; background: #1b1c1f; border: 1px solid #47484c;
                 border-radius: 6px; padding: 5px 8px; outline: none; }
-  #docs button { font: inherit; color: #aaa; background: #0d0d0d; border: 1px solid #333;
+  #docs button { font: inherit; color: #bab6ae; background: #1b1c1f; border: 1px solid #47484c;
                  border-radius: 6px; padding: 4px 10px; cursor: pointer; white-space: nowrap; }
   #doclist { overflow-y: auto; display: flex; flex-direction: column; }
   #doclist div { display: flex; justify-content: space-between; padding: 7px 8px; border-radius: 6px;
                  cursor: pointer; }
-  #doclist div:hover { background: #222; }
+  #doclist div:hover { background: #313236; }
   #doclist div.current { color: #fff; }
-  #doclist span.when { color: #666; font-size: 12px; }
-  #docs .foot { color: #666; font-size: 12px; word-break: break-all; }
-  #dochint { display: none; color: #999; font-size: 13px; }
+  #doclist span.when { color: #908d88; font-size: 12px; }
+  #docs .foot { color: #908d88; font-size: 12px; word-break: break-all; }
+  #dochint { display: none; color: #aaa69f; font-size: 13px; }
   #docs.picking #dochint { display: block; }
-  #dochint .heard { color: #ddd; }
-  #backup { border-top: 1px solid #262626; padding-top: 10px; font-size: 12px; color: #888;
+  #dochint .heard { color: #efe9df; }
+  /* asks for a name: File > Save As… and "Rename this one…" */
+  #ask { position: fixed; inset: 0; display: none; align-items: flex-start; justify-content: center;
+         padding-top: 20vh; background: rgba(0,0,0,.6); z-index: 22;
+         font: 14px/1.4 -apple-system, sans-serif; color: #c9c4bb; }
+  #ask.show { display: flex; }
+  #ask .panel { width: 420px; max-width: calc(100vw - 48px); box-sizing: border-box; display: flex;
+                flex-direction: column; gap: 12px; background: #26272b; border: 1px solid #3d3e42;
+                border-radius: 10px; padding: 18px; }
+  #asktitle { color: #efe9df; }
+  #ask input { font: inherit; color: #efe9df; background: #1b1c1f; border: 1px solid #47484c;
+               border-radius: 6px; padding: 7px 9px; outline: none; }
+  #ask input:focus { border-color: #908d88; }
+  #askerror { color: #d77; font-size: 13px; }
+  #askerror:empty { display: none; }
+  #ask .row { display: flex; justify-content: flex-end; gap: 8px; }
+  #ask button { font: inherit; color: #bab6ae; background: #1b1c1f; border: 1px solid #47484c;
+                border-radius: 6px; padding: 4px 14px; cursor: pointer; }
+  #askok { color: #f7f2ea !important; background: #47484c !important; }
+  /* File > Earlier Versions… */
+  #versions { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+              background: rgba(0,0,0,.6); z-index: 21; font: 14px/1.4 -apple-system, sans-serif; color: #c9c4bb; }
+  #versions.show { display: flex; }
+  #versions .panel { width: 900px; max-width: calc(100vw - 48px); height: 76vh; box-sizing: border-box;
+                     display: flex; flex-direction: column; gap: 12px; background: #26272b;
+                     border: 1px solid #3d3e42; border-radius: 10px; padding: 18px; }
+  #vtitle { color: #efe9df; }
+  #vbody { flex: 1; min-height: 0; display: flex; gap: 14px; }
+  #vlist { width: 230px; flex-shrink: 0; overflow-y: auto; }
+  #vlist div { padding: 7px 9px; border-radius: 6px; cursor: pointer; }
+  #vlist div:hover { background: #313236; }
+  #vlist div.on { background: #3b3c41; color: #fff; }
+  #vlist span { display: block; color: #98958f; font-size: 12px; }
+  #vtext { flex: 1; min-width: 0; overflow-y: auto; white-space: pre-wrap; overflow-wrap: break-word;
+           background: #1b1c1f; border: 1px solid #3a3b3f; border-radius: 6px; padding: 14px 16px;
+           line-height: 1.6; color: #e0dacf; user-select: text; -webkit-user-select: text; }
+  #verror { color: #d77; font-size: 13px; }
+  #verror:empty { display: none; }
+  #versions .row { display: flex; justify-content: flex-end; gap: 8px; }
+  #versions button { font: inherit; color: #bab6ae; background: #1b1c1f; border: 1px solid #47484c;
+                     border-radius: 6px; padding: 4px 14px; cursor: pointer; }
+  #versions button:disabled { opacity: .4; cursor: default; }
+  #vrestore { color: #f7f2ea !important; background: #47484c !important; }
+  #backup { border-top: 1px solid #3a3b3f; padding-top: 10px; font-size: 12px; color: #a09d97;
             display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
-  #backup .where { color: #aaa; word-break: break-all; flex-basis: 100%; }
+  #backup .where { color: #bab6ae; word-break: break-all; flex-basis: 100%; }
   #backup .err { color: #d77; flex-basis: 100%; }
   #backup button { font-size: 12px; padding: 2px 8px; }
   body.locked #editor { opacity: .45; }
@@ -90,9 +136,9 @@
 <div id="scroller"><div id="editor" contenteditable="plaintext-only" spellcheck="false"></div></div>
 <div id="rec" title="Listening"></div>
 <div id="wave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
-<div id="docname"></div>
 <div id="cmds"><div class="panel">
-  <p class="lead">Say “Check” first, then the command, like “Check, new paragraph.”</p>
+  <div class="cols"><div>
+  <p class="lead">Things to say. Start with “Check”, like “Check, new paragraph.”</p>
   <h3>Documents</h3>
   <p>list documents · new document <i>(name optional)</i> · open document <i>name</i> · close document</p>
   <h3>Writing</h3>
@@ -104,20 +150,48 @@
   <h3>Reading back</h3>
   <p>read that back · read it all back <i>(Esc stops)</i></p>
   <h3>Listening</h3>
-  <p>stop · ⌘L starts and stops listening · ⇧⌘L listens to multiple speakers</p>
-  <h3>Corrections</h3>
-  <p>Edit &gt; Corrections… fixes words Whisper keeps getting wrong</p>
+  <p>stop listening <i>(⌘L starts it again)</i></p>
   <h3>This list</h3>
   <p>list commands · cancel</p>
+  </div><div>
+  <p class="lead keys">Things to press or choose</p>
+  <dl>
+    <dt>⌘L</dt><dd>start or stop listening</dd>
+    <dt>⇧⌘L</dt><dd>listen to multiple speakers, like both sides of a call</dd>
+    <dt>⌘N</dt><dd>new document</dd>
+    <dt>⌘O</dt><dd>list documents, to open, rename or close one</dd>
+    <dt>⌘S</dt><dd>save a version to come back to <i>(ordinary saving is automatic)</i></dd>
+    <dt>⇧⌘S</dt><dd>save as: a copy under a new name</dd>
+    <dt>⌥⌘C</dt><dd>copy the whole document</dd>
+    <dt>⌘R · ⇧⌘R</dt><dd>read back the paragraph · everything <i>(⌘. or Esc stops)</i></dd>
+    <dt>⌘= · ⌘- · ⌘0</dt><dd>bigger text · smaller · normal</dd>
+    <dt>⌘/</dt><dd>this list</dd>
+    <dt>File menu</dt><dd>Earlier Versions… goes back to how a document was</dd>
+    <dt>Edit menu</dt><dd>Corrections… fixes words it keeps getting wrong</dd>
+    <dt>Speech menu</dt><dd>choose the microphone and the reading voice</dd>
+  </dl>
+  </div></div>
   <p class="foot">Esc, a click outside, or “Check, cancel” closes this. It keeps listening while it's open.</p>
 </div></div>
 <div id="docs"><div class="panel">
   <div class="row"><input id="docinput" placeholder="Name (or leave blank)" spellcheck="false">
-    <button id="newdoc">New</button><button id="renamedoc">Rename this one</button><button id="closedoc">Close this one</button></div>
+    <button id="newdoc">New</button><button id="renamedoc">Rename this one…</button><button id="closedoc">Close this one</button></div>
   <div id="dochint">Say a name, or click one. Say “cancel” to go back. <span class="heard"></span></div>
   <div id="doclist"></div>
   <div class="foot">Each document is a plain text file in <span id="folder"></span></div>
   <div id="backup"></div>
+</div></div>
+<div id="ask"><div class="panel">
+  <div id="asktitle"></div>
+  <input id="askinput" spellcheck="false" autocomplete="off">
+  <div id="askerror"></div>
+  <div class="row"><button id="askcancel">Cancel</button><button id="askok"></button></div>
+</div></div>
+<div id="versions"><div class="panel">
+  <div id="vtitle"></div>
+  <div id="vbody"><div id="vlist"></div><div id="vtext"></div></div>
+  <div id="verror"></div>
+  <div class="row"><button id="vclose">Close</button><button id="vopen">Open as New Document</button><button id="vrestore">Restore</button></div>
 </div></div>
 <div id="lockmsg"><span id="locktext"></span><button id="takeover">Use this window instead</button></div>
 <div id="bar">
@@ -172,7 +246,7 @@ function showBar(ms = 2500) {
 }
 // Routine notes ("saved", "opened Panda") are kept out of sight; only warnings show at the
 // bottom: something failed or was refused, and your words may not have been kept.
-function status(t, ms) { statusEl.textContent = t; }
+function status(t, ms) { if (!bar.classList.contains("show")) statusEl.textContent = t; }   // never over a warning
 function warn(t, ms) { statusEl.textContent = t; showBar(ms || 5000); }
 
 /* ---------- document text, saving and loading ----------
@@ -269,10 +343,10 @@ markBlank();
 })();
 
 /* ---------- documents: one window, switch between named text files ---------- */
-const nameEl = document.getElementById("docname");
 function show(info) {
   editor.textContent = info.text; savedText = info.text; version = info.version;
-  docName = info.name; nameEl.textContent = info.name || "";
+  docName = info.name;
+  // the window bar shows this: the only place the name appears
   document.title = info.name ? info.name + " · Speakeasy" : "Speakeasy";
   document.body.classList.toggle("nodoc", !info.name);
   if (!locked) editor.contentEditable = info.name ? "plaintext-only" : "false";
@@ -306,19 +380,155 @@ async function newDoc(name) {
   if (!ok) { warn(j.error, 5000); return; }
   show(j); status(j.existed ? j.name + " already exists, so it's open now" : "new document: " + j.name, 4000);
 }
-function renameDoc(to) {
-  // runs in line with saves, so no save can go out under the old name mid-rename
+// Rename, or save a copy under a new name and carry on in the copy (path is "/rename" or
+// "/saveas"). The page stays as it is, so listening isn't interrupted. Resolves to what went
+// wrong, or null. Runs in line with saves, so no save can go out under the old name midway.
+function giveName(path, from, to) {
   clearTimeout(saveTimer);
-  saveChain = saveChain.then(doSave, doSave).then(async () => {
-    if (locked) return;
-    const { ok, j } = await post("/rename", { name: docName, to });
-    if (!ok) { warn(j.error, 5000); return; }
-    docName = j.name; version = j.version; nameEl.textContent = j.name;
+  const done = saveChain.then(doSave, doSave).then(async () => {
+    if (locked) return "This window is locked.";
+    if (docName !== from) return "A different document is open now.";
+    if (docText() !== savedText) scheduleSave();     // words that arrived meanwhile
+    const { ok, j } = await post(path, { name: from, to });
+    if (!ok) return j.error;
+    docName = j.name; version = j.version;
     document.title = j.name + " · Speakeasy";
-    status("renamed to " + j.name, 3000);
-  });
-  return saveChain;
+    backupSoon();
+    return null;
+  }).catch(() => "Speakeasy's server isn't reachable, so nothing was changed.");
+  saveChain = done;
+  return done;
 }
+
+/* ---------- the box that asks for a name ---------- */
+const askEl = document.getElementById("ask"), askInput = document.getElementById("askinput");
+const askError = document.getElementById("askerror");
+let askAct = null, cursorWas = null;
+function keepCursor() {              // where the cursor was, to put it back after a box closes
+  const sel = getSelection();
+  cursorWas = sel.rangeCount && editor.contains(sel.getRangeAt(0).startContainer) ? sel.getRangeAt(0).cloneRange() : null;
+}
+function putCursorBack() {
+  editor.focus();
+  if (interim) getSelection().removeAllRanges();     // dictating: no cursor, as before
+  else if (cursorWas && editor.contains(cursorWas.startContainer)) {
+    const s = getSelection(); s.removeAllRanges(); s.addRange(cursorWas);
+  }
+}
+function askName(title, value, button, act) {
+  if (versionsEl.classList.contains("show")) closeVersions();
+  keepCursor();
+  document.getElementById("asktitle").textContent = title;
+  document.getElementById("askok").textContent = button;
+  askError.textContent = ""; askInput.value = value; askAct = act;
+  askEl.classList.add("show"); askInput.focus(); askInput.select();
+}
+function closeAsk() {
+  askEl.classList.remove("show"); askAct = null; putCursorBack();
+}
+async function answerAsk() {
+  const act = askAct; if (!act) return;
+  askAct = null;                     // one answer at a time
+  const problem = await act(askInput.value.trim());
+  if (!problem) { closeAsk(); return; }
+  askAct = act; askError.textContent = problem; askInput.focus(); askInput.select();
+}
+document.getElementById("askok").onclick = answerAsk;
+document.getElementById("askcancel").onclick = closeAsk;
+askInput.addEventListener("input", () => { askError.textContent = ""; });
+askEl.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeAsk(); }
+  else if (e.key === "Enter" && e.target === askInput) { e.preventDefault(); answerAsk(); }
+});
+function askRename() {
+  if (!docName) { warn("no document is open to rename", 4000); return; }
+  const from = docName;
+  askName("Rename “" + from + "” to:", from, "Rename", (to) => giveName("/rename", from, to));
+}
+function saveAs() {                  // File > Save As… (⇧⌘S)
+  if (!live || askEl.classList.contains("show")) return;
+  if (docsEl.classList.contains("show")) hideDocs();
+  if (!docName) { warn("no document is open to save", 4000); return; }
+  const from = docName;
+  askName("Save a copy of “" + from + "” as:", from + " copy", "Save", (to) => giveName("/saveas", from, to));
+}
+
+/* ---------- earlier versions: the dated copies the server keeps of each document ---------- */
+const versionsEl = document.getElementById("versions"), vList = document.getElementById("vlist");
+const vText = document.getElementById("vtext"), vError = document.getElementById("verror");
+const vButtons = [document.getElementById("vopen"), document.getElementById("vrestore")];
+let versionsOf = null, versionId = null;
+function versionTime(t) {
+  const d = new Date(t * 1000), day = new Date(d).setHours(0, 0, 0, 0), today = new Date().setHours(0, 0, 0, 0);
+  const ago = Math.round((today - day) / 86400000);
+  const date = ago === 0 ? "Today" : ago === 1 ? "Yesterday"
+    : d.toLocaleDateString([], { month: "short", day: "numeric", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
+  return date + " " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+async function showVersions() {      // File > Earlier Versions…
+  if (!live || versionsEl.classList.contains("show")) return;
+  if (docsEl.classList.contains("show")) hideDocs();
+  if (askEl.classList.contains("show")) closeAsk();
+  hideCommands();
+  if (!docName) { warn("no document is open", 4000); return; }
+  keepCursor();
+  const name = docName;
+  clearTimeout(saveTimer); await save();            // so what's on the page counts as "now"
+  let r; try { r = await post("/versions", { name }); }
+  catch (e) { warn("server not reachable", 5000); return; }
+  if (!r.ok) { warn(r.j.error, 5000); return; }
+  versionsOf = name; versionId = null; vError.textContent = ""; vList.innerHTML = ""; vText.textContent = "";
+  document.getElementById("vtitle").textContent = "Earlier versions of “" + name + "”";
+  vButtons.forEach(b => b.disabled = true);
+  const rows = r.j.versions.map((v) => {
+    const row = document.createElement("div"), note = document.createElement("span");
+    row.textContent = versionTime(v.when);
+    note.textContent = v.words.toLocaleString() + (v.words === 1 ? " word" : " words") + (v.note ? " · " + v.note : "");
+    row.append(note); row.onclick = () => pickVersion(v.id, row); vList.append(row);
+    return row;
+  });
+  versionsEl.classList.add("show"); editor.blur(); getSelection().removeAllRanges();
+  if (rows.length) rows[0].click();
+  else vText.textContent = "No earlier versions yet. Speakeasy keeps a copy every few minutes while a document changes, and before any big deletion.";
+}
+async function saveVersion() {      // File > Save Version (⌘S)
+  if (!live) return;
+  if (!docName) { warn("no document is open to save", 4000); return; }
+  const name = docName;
+  clearTimeout(saveTimer); await save();
+  if (locked) return;
+  const r = await post("/version/save", { name }).catch(() => null);
+  if (!r || !r.ok) { warn(r ? r.j.error : "NOT SAVED — server not reachable", 5000); return; }
+  warn("version saved", 1800);                 // you asked for it, so this one is shown
+}
+async function pickVersion(id, row) {
+  versionId = id; vError.textContent = ""; vButtons.forEach(b => b.disabled = true);
+  for (const d of vList.children) d.classList.toggle("on", d === row);
+  const r = await post("/version", { name: versionsOf, id }).catch(() => null);
+  if (versionId !== id) return;      // another one was clicked meanwhile
+  if (!r || !r.ok) { vText.textContent = ""; vError.textContent = r ? r.j.error : "Speakeasy's server isn't reachable."; return; }
+  vText.textContent = r.j.text; vText.scrollTop = 0; vButtons.forEach(b => b.disabled = false);
+}
+function closeVersions() { versionsEl.classList.remove("show"); versionId = null; putCursorBack(); }
+function useVersion(path) {          // "/version/restore" or "/version/open"
+  const name = versionsOf, id = versionId;
+  if (!id) return;
+  if (meeting) { vError.textContent = "Stop listening to multiple speakers first (⇧⌘L)."; return; }
+  vError.textContent = ""; vButtons.forEach(b => b.disabled = true);
+  const failed = (why) => { vError.textContent = why; vButtons.forEach(b => b.disabled = false); };
+  return docAction(async () => {
+    if (docName !== name) return failed("A different document is open now.");
+    if (!await leaveCurrent()) { closeVersions(); return; }
+    if (docText() !== savedText) return failed("What's on the page couldn't be saved, so nothing was changed.");
+    const r = await post(path, { name, id, base: version }).catch(() => null);
+    if (!r || !r.ok) return failed(r ? r.j.error : "Speakeasy's server isn't reachable, so nothing was changed.");
+    closeVersions(); show(r.j); backupSoon();
+  });
+}
+document.getElementById("vclose").onclick = closeVersions;
+document.getElementById("vrestore").onclick = () => useVersion("/version/restore");
+document.getElementById("vopen").onclick = () => useVersion("/version/open");
+versionsEl.onclick = (e) => { if (e.target === versionsEl) closeVersions(); };
 
 // Switching stops the mic first, then picks up listening again in the new document.
 let actionQueue = Promise.resolve();
@@ -438,11 +648,7 @@ document.getElementById("newdoc").onclick = () => {
   hideDocs(); docAction(() => newDoc(n));
 };
 document.getElementById("closedoc").onclick = () => { hideDocs(); docAction(closeDoc); };
-document.getElementById("renamedoc").onclick = () => {
-  if (!docName) { warn("no document is open to rename", 4000); return; }
-  const n = docInput.value.trim(); if (!n) { docInput.focus(); return; }
-  hideDocs(); renameDoc(n);
-};
+document.getElementById("renamedoc").onclick = () => { hideDocs(); askRename(); };
 docInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); document.getElementById("newdoc").click(); }
 });
@@ -485,9 +691,44 @@ function keepInsertPoint() {
     range = sel.getRangeAt(0); range.deleteContents(); range.collapse(true);
   } else { placeCaretAtEnd(); range = sel.getRangeAt(0); }
   range.insertNode(interim);
-  sel.removeAllRanges();
+  caretAtInterim();
   lastNode = null; lastPhrase = null; undoStack = [];   // what they pointed at is gone
 }
+
+// Words go where the cursor is. Click somewhere else while listening (or move there with the
+// arrow keys, or type), and dictation moves there too: sendLoop first finishes what was
+// already said in the old place, then calls moveToCursor.
+let moveWanted = false, moveTimer;
+function wantMove(ms) {
+  clearTimeout(moveTimer);
+  moveTimer = setTimeout(() => { moveWanted = recording && !meeting && !!newPlace(); }, ms);
+}
+function caretAtInterim() {
+  const r = document.createRange(); r.setStartAfter(interim); r.collapse(true);
+  const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+}
+function newPlace() {                // the cursor, if it's somewhere other than the dictation point
+  const sel = getSelection();
+  if (!interim || !sel.rangeCount || !sel.isCollapsed) return null;    // selecting text moves nothing
+  const at = sel.getRangeAt(0);
+  if (!editor.contains(at.startContainer) || interim.contains(at.startContainer) || !editor.contains(interim)) return null;
+  const between = document.createRange();
+  if (at.comparePoint(interim.parentNode, [...interim.parentNode.childNodes].indexOf(interim)) < 0) {
+    between.setStartAfter(interim); between.setEnd(at.startContainer, at.startOffset);
+  } else { between.setStart(at.startContainer, at.startOffset); between.setEndBefore(interim); }
+  return between.toString() || between.cloneContents().querySelector("br") ? at : null;
+}
+function moveToCursor() {
+  if (!newPlace()) return false;
+  interim.textContent = ""; undoStack = []; lastNode = null; lastPhrase = null; lowerNext = false;
+  editor.normalize();
+  getSelection().getRangeAt(0).cloneRange().insertNode(interim);
+  caretAtInterim();
+  return true;
+}
+editor.addEventListener("click", () => wantMove(0));
+editor.addEventListener("input", () => wantMove(600));     // after a pause in the typing
+editor.addEventListener("keydown", (e) => { if (/^(Arrow|Home|End|Page)/.test(e.key)) wantMove(300); });
 
 /* ---------- voice commands: "Check, comma." (the trigger word is a server setting) ----------
    Each one acts where you're dictating. "Scratch that" undoes the last thing added or
@@ -612,6 +853,7 @@ async function stopReading() {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && speaking) { e.preventDefault(); stopReading(); }
   else if (e.key === "Escape" && cmdsEl.classList.contains("show")) { e.preventDefault(); hideCommands(); }
+  else if (e.key === "Escape" && versionsEl.classList.contains("show")) { e.preventDefault(); closeVersions(); }
 }, true);
 
 /* ---------- the list of voice commands ---------- */
@@ -682,6 +924,12 @@ function applyResult(r) {
     if (before && !/\s$/.test(before) && !/(^|\s)["(]$/.test(before)) add = " " + add;
     if (lowerNext && !/^\s*I\b/.test(add)) add = add.replace(/^(\s*)(\p{Lu})(?=\p{Ll})/u, (m, a, b) => a + b.toLowerCase());
     lowerNext = false;
+    // a long pause ends a phrase with a period, but if the sentence simply carries on
+    // ("the ferry left." "at seven"), it was only a pause: take that period out
+    const last = prevText(); let ended = null;
+    if (last && last === lastPhrase && /[^.?!\s]\.$/.test(last.textContent) && /^\s*\p{Ll}(?!\p{Lu})/u.test(add)) {
+      ended = last.textContent; last.textContent = ended.slice(0, -1);
+    }
     const n = lastNode = lastPhrase = document.createTextNode(add);
     interim.before(n);
     const next = interim.nextSibling;
@@ -689,7 +937,7 @@ function applyResult(r) {
     if (next && next.nodeType === 3 && /^[\p{L}\p{N}"(]/u.test(next.textContent)) {
       gap = document.createTextNode(" "); interim.after(gap);
     }
-    undoStack.push(() => { n.remove(); if (gap) gap.remove(); });
+    undoStack.push(() => { n.remove(); if (gap) gap.remove(); if (ended) last.textContent = ended; });
     scheduleSave();
   }
   for (const e of r.edits || []) runEdit(e);
@@ -705,9 +953,8 @@ function endInsert() {
   if (!interim) return;
   const after = lastNode || interim.previousSibling;
   interim.remove(); interim = null;
-  editor.normalize();
   editor.focus();
-  if (after && after.parentNode) {
+  if (after && after.parentNode) {     // the cursor goes right after the last words
     const r = document.createRange(); r.setStartAfter(after); r.collapse(true);
     const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
@@ -804,6 +1051,20 @@ function takePending() {
 async function sendLoop() {
   loopRunning = true;
   while (recording) {
+    if (moveWanted) {
+      moveWanted = false;
+      try {
+        // what was said before the click belongs in the old place
+        if (pendingLen) applyResult(await (await fetch("/chunk", { method: "POST", body: takePending().buffer })).json());
+        applyResult(await (await fetch("/stop", { method: "POST" })).json());
+        if (recording && interim) {
+          moveToCursor();
+          await fetch("/start", { method: "POST", body: JSON.stringify({ context: textBefore(interim).slice(-300), meeting: false }) });
+          insertedLen = 0;             // the server starts its count again too
+        }
+      } catch (e) { warn("couldn't move to the cursor: " + e.message, 8000); console.error(e); }
+      continue;
+    }
     if (pendingLen < SR * 0.3) { await new Promise(r => setTimeout(r, 80)); continue; }
     let j;
     try {
